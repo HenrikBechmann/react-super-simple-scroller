@@ -108,7 +108,7 @@ export declare const stepEndMachine: (state: EndMachineState, event: EndEvent) =
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;
-    follow: (fn: (ended: EndActivity) => void) => void;
+    follow: (fn: (ended: EndActivity, taken: boolean) => void) => void;
 };
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
@@ -117,4 +117,7 @@ export declare const endReasonAt: (state: EndMachineState, end: End) => EndReaso
 export declare const endMarkAt: (state: EndMachineState, end: End) => number | null;
 export declare const isEndHeld: (state: EndMachineState, end: End) => boolean;
 export declare const isGliding: (state: EndMachineState) => boolean;
+export declare const glideTarget: (state: EndMachineState) => number | null;
+export declare const isEndSliding: (state: EndMachineState, end: End) => boolean;
+export declare const isEndClockRunning: (state: EndMachineState, end: End) => boolean;
 export declare const isIdle: (state: EndMachineState) => boolean;

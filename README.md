@@ -454,7 +454,7 @@ A gesture past the mark is not fought while it runs: the viewport is never pinne
 
 A horizontal list mirrors all of this, left for top and right for bottom. `getCradleSpecs().cradleActual.endState` reads both states.
 
-**Inside the scroller (internal).** The end state is also declared in one place, `src/endMachine.tsx`, as one record with one writer: each end is `away`, `known`, `standing` or `asking`, and the viewport does at most one thing at an end (it is `past` the mark, `returning` to it or `held` on it). The scroller tells that writer each event where it happens, and reads the record for whether an end is known, standing or being asked again, for an end's reason and for its mark. Whether an end stands through a fetch that is open there, and what the viewport is doing at an end, it reads from the fields it acts on, beside which the record runs. The record is not exported and is not in `getCradleSpecs()`.
+**Inside the scroller (internal).** The end state is also declared in one place, `src/endMachine.tsx`, as one record with one writer: each end is `away`, `known`, `standing` or `asking`, and the viewport does at most one thing at an end (it is `past` the mark, `returning` to it or `held` on it). The scroller tells that writer each event where it happens, and reads the record for whether an end is known, standing or being asked again, for an end's reason and for its mark, and for what the viewport is doing at an end. Whether an end stands through a fetch that is open there, and what a pull has travelled and what of that is drawn, it reads from the fields it acts on, beside which the record runs. The record is not exported and is not in `getCradleSpecs()`.
 
 ## Restoring scroll positions
 
