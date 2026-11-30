@@ -1120,10 +1120,11 @@ const useCells = ({
         clearPlaceholderSpread(container, orientationRef.current, layoutRef.current)
 
         // an end's memory is kept on the id of the cell at that end. A row that takes that cell takes the memory's
-        // ground: the declared end state is told here, as the memory itself is only found stale at its next read
+        // ground: the declared end state is told here, as the memory itself is only found stale at its next read.
+        // Rows are named as the cause: a mark that end kept was measured before them, and goes in the tell
         portalIDList[index] = id
-        if (index == 0) tellEnd({type: 'invalidated', end: 'head'})
-        if (index == portalIDList.length - 1) tellEnd({type: 'invalidated', end: 'tail'})
+        if (index == 0) tellEnd({type: 'invalidated', end: 'head', cause: 'rows'})
+        if (index == portalIDList.length - 1) tellEnd({type: 'invalidated', end: 'tail', cause: 'rows'})
         cellDataListRef.current[index] = cellPack
         cellPortalListRef.current[index] = createPortal(component, container, id)
 
@@ -1279,7 +1280,9 @@ const useCells = ({
 
         })
 
-        // a cell taken out at an end takes the ground of that end's memory, as a row that takes the cell does
+        // a cell taken out at an end takes the ground of that end's memory, as a row that takes the cell does. No
+        // row has come there, so no cause is named: a mark a fetch open at that end keeps is the one its answer of
+        // no rows stands the state on again
         if (endID('backward') !== headID) tellEnd({type: 'invalidated', end: 'head'})
         if (endID('forward') !== tailID) tellEnd({type: 'invalidated', end: 'tail'})
 

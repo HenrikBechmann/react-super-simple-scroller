@@ -21,14 +21,16 @@
 // fill's end memory in useCells): each of their writes is told here as the event that causes it. The scroller reads
 // the record through the readings at the foot of this file, and no other way: whether an end is known, standing or
 // asking, its reason and its mark; whether scrolling is held at an end; whether a gesture's clock runs at an end, or
-// a slide back; whether a glide is out, and to where; and, where the viewport comes to rest, whether anything is
-// under way. The fields keep one activity, as the record does: what the record stops naming is ended in them in that
-// step (the follower, below), and a gesture's clock is started only where the record names it. Two things the
-// scroller still reads from the fields. Whether an end stands through a fetch that is open there: the record has no
-// cell for a fetch. And a pull's own figures, what it has travelled and what of that is drawn. The elastic adds them
-// up from one scroll to the next, and the record keeps them only while it names that pull: it names none under a
-// pixel, which draws nothing (isOut reads the end at rest through it), and none made beside a return or a hold,
-// which it goes on naming.
+// a slide back; whether a glide is out, and to where; an end's stretch; and, where the viewport comes to rest,
+// whether anything is under way. The fields keep one activity, as the record does: what the record stops naming is
+// ended in them in that step (the follower, below), and a gesture's clock is started only where the record names it.
+// One thing the scroller still reads from the fields: whether an end stands through a fetch that is open there. The
+// record has no cell for a fetch.
+//
+// An end's elastic stretch (EndStretch) is kept here and nowhere else: the elastic adds a pull's figures up from one
+// scroll to the next, tells each reading, and measures the next from what the record holds. It is kept for the end
+// and not on the activity: a pull under a pixel draws nothing and is no activity (isOut reads the end at rest
+// through it), and a pull made beside a return or a hold is not the activity the record names.
 
 export type End = 'head' | 'tail'
 
@@ -38,33 +40,39 @@ export type EndRegion =
     | { at: 'away' }
     | { at: 'known', why: EndReason }
     | { at: 'standing', mark: number, why: EndReason }
-    | { at: 'asking', mark: number, why: EndReason }
+    | { at: 'asking', mark: number }
 
 export type EndActivity =
     | { at: 'idle' }
-    | { at: 'past', end: End, clock: boolean, travel: number, drawn: number }
+    | { at: 'past', end: End, clock: boolean }
     | { at: 'returning', end: End, way: 'glide' | 'slide', target: number | null }
     | { at: 'held', end: End }
 
-export type EndMachineState = { head: EndRegion, tail: EndRegion, activity: EndActivity }
+// An end's elastic stretch: what a pull past the mark has travelled there, what of that is drawn, and whether the
+// viewport was short of the mark when the end was last read
+export type EndStretch = { travel: number, drawn: number, short: boolean }
+
+export type EndMachineState = { head: EndRegion, tail: EndRegion, activity: EndActivity, stretch: { head: EndStretch, tail: EndStretch } }
 
 // An event carries what its site has read and the record cannot know: a mark, a reason, whether input is recent,
 // whether a finger is down. Two events are told in parts, because the scroller reads their parts in separate places.
 // 'scrolled' is a reading of the viewport against an end's mark: whether it stands past the mark and the gesture's
-// clock is running ('clock'), the elastic stretch ('stretch'), or an arrival that holds the scrolling at a fixed end
-// ('arrival'). 'gestureEnded' is the clock running out ('clock', which asks an open end again and decides the return)
-// and the return starting ('return').
+// clock is running ('clock'), the elastic stretch ('stretch'), what a stretch left at an end going as the other end's
+// gap opens ('closed'), or an arrival that holds the scrolling at a fixed end ('arrival'). 'gestureEnded' is the
+// clock running out ('clock', which asks an open end again and decides the return) and the return starting
+// ('return').
 export type EndEvent =
     | { type: 'runEnded', end: End, reason: EndReason }
     | { type: 'arrived', end: End, mark: number, enters: boolean, inputRecent: boolean, finger: boolean }
     | { type: 'scrolled', end: End, read: 'clock', mark: number, past: boolean, armed: boolean }
-    | { type: 'scrolled', end: End, read: 'stretch', travel: number, drawn: number }
+    | { type: 'scrolled', end: End, read: 'stretch', travel: number, drawn: number, short: boolean }
+    | { type: 'scrolled', end: End, read: 'closed' }
     | { type: 'scrolled', end: End, read: 'arrival' }
     | { type: 'input', way: 'glide' | 'slide' }
     | { type: 'gestureEnded', end: End, part: 'clock', ask: boolean, finger: boolean }
     | { type: 'gestureEnded', end: End, part: 'return', way: 'glide' | 'slide', target: number }
     | { type: 'answered', end: End, outcome: 'rows' | 'none' | 'failed' }
-    | { type: 'invalidated', end: End }
+    | { type: 'invalidated', end: End, cause?: 'rows' }
     | { type: 'returned', way: 'glide' | 'slide' }
     | { type: 'holdReleased' }
     | { type: 'resized', end: End, mark: number }
@@ -75,7 +83,9 @@ const AWAY: EndRegion = { at: 'away' }
 
 const IDLE: EndActivity = { at: 'idle' }
 
-export const END_MACHINE_INITIAL: EndMachineState = { head: AWAY, tail: AWAY, activity: IDLE }
+const STILL: EndStretch = { travel: 0, drawn: 0, short: false }
+
+export const END_MACHINE_INITIAL: EndMachineState = { head: AWAY, tail: AWAY, activity: IDLE, stretch: { head: STILL, tail: STILL } }
 
 const ownsActivity = (region: EndRegion) => (region.at == 'standing') || (region.at == 'asking')
 
@@ -103,17 +113,17 @@ const markedAt = (region: EndRegion, mark: number): EndRegion =>
 const isOut = (drawn: number) => drawn > 0
 
 // the clock of a gesture past an end has stopped: what is left is the stretch, or nothing
-const clockStopped = (activity: EndActivity, end: End): EndActivity => {
+const clockStopped = (activity: EndActivity, end: End, stretch: EndMachineState['stretch']): EndActivity => {
 
     if ((activity.at != 'past') || (activity.end != end) || !activity.clock) return activity
 
-    return isOut(activity.drawn) ? { ...activity, clock: false } : IDLE
+    return isOut(stretch[end].drawn) ? { ...activity, clock: false } : IDLE
 
 }
 
 export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMachineState => {
 
-    let { head, tail, activity } = state
+    let { head, tail, activity, stretch } = state
 
     const
         regionAt = (end: End) => (end == 'head') ? head : tail,
@@ -171,12 +181,12 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
                     // at the mark or inside it. A return that was decided and has not started has nothing to return
                     if ((activity.at == 'returning') && (activity.end == end) && (activity.target === null)) activity = IDLE
-                    else activity = clockStopped(activity, end)
+                    else activity = clockStopped(activity, end, stretch)
 
                 } else if (!armed) {
 
                     // past the mark with the gesture over: the return that follows is told by its own part
-                    activity = clockStopped(activity, end)
+                    activity = clockStopped(activity, end, stretch)
 
                 } else if ((activity.at == 'past') && (activity.end == end)) {
 
@@ -184,24 +194,35 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
                 } else if ((activity.at == 'idle') || (activity.at == 'past')) {
 
-                    activity = { at: 'past', end, clock: true, travel: 0, drawn: 0 }
+                    activity = { at: 'past', end, clock: true }
 
                 }
 
             } else if (event.read == 'stretch') {
 
-                const { travel, drawn } = event, stretched = isOut(drawn)
+                const { travel, drawn, short } = event, was = stretch[end], stretched = isOut(drawn)
+
+                if ((was.travel !== travel) || (was.drawn !== drawn) || (was.short !== short)) {
+                    stretch = { ...stretch, [end]: { travel, drawn, short } }
+                }
 
                 if ((activity.at == 'past') && (activity.end == end)) {
 
                     if (!stretched && !activity.clock) activity = IDLE
-                    else if ((activity.travel !== travel) || (activity.drawn !== drawn)) activity = { ...activity, travel, drawn }
 
                 } else if (stretched && ((activity.at == 'idle') || (activity.at == 'past'))) {
 
-                    activity = { at: 'past', end, clock: false, travel, drawn }
+                    activity = { at: 'past', end, clock: false }
 
                 }
+
+            } else if (event.read == 'closed') {
+
+                // what a stretch left between pixels here is no activity, and no activity's ending takes it: it goes
+                // as the other end's gap opens, and the end stays as short of its mark as it was read
+                const was = stretch[end]
+
+                if (was.travel || was.drawn) stretch = { ...stretch, [end]: { ...was, travel: 0, drawn: 0 } }
 
             } else if ((activity.at != 'held') || (activity.end != end)) {
 
@@ -235,14 +256,14 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
                 // ends a return that was decided and has not started
                 const asks = event.ask && (region.at == 'standing')
 
-                if (asks) setRegion(end, { at: 'asking', mark: (region as any).mark, why: (region as any).why })
+                if (asks) setRegion(end, { at: 'asking', mark: (region as any).mark })
 
                 if (asks && !event.finger && (activity.at != 'held')) {
                     if ((activity.at != 'returning') || (activity.end != end)) activity = { at: 'returning', end, way: 'glide', target: null }
                 } else if (event.finger && (activity.at == 'returning') && (activity.end == end) && (activity.target === null)) {
                     activity = IDLE
                 } else {
-                    activity = clockStopped(activity, end)
+                    activity = clockStopped(activity, end, stretch)
                 }
 
             } else if (activity.at != 'held') {
@@ -274,7 +295,8 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         }
 
         // what was known of this end no longer holds: its row has changed, the host has reset or re-fetched, rows
-        // have come there, or its ask could not be made
+        // have come there, or its ask could not be made. The record steps the same for each; rows are named as the
+        // cause for the writer, which hands that end to the scroller (createEndMachine)
         case 'invalidated': {
 
             if (regionAt(event.end).at != 'away') setRegion(event.end, AWAY)
@@ -328,9 +350,29 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
     activity = tieActivity(head, tail, activity)
 
-    if ((head === state.head) && (tail === state.tail) && (activity === state.activity)) return state
+    // a stretch goes with the activity that carried it. Where its end no longer owns it, nothing is left there. Where
+    // another activity took its place the end is to be read again, and is as short of its mark as it was until then
+    const ended = state.activity
 
-    return { head, tail, activity }
+    if (ended.at == 'past') {
+
+        const was = stretch[ended.end]
+
+        if (tieActivity(head, tail, ended).at == 'idle') {
+
+            if (was.travel || was.drawn || was.short) stretch = { ...stretch, [ended.end]: STILL }
+
+        } else if (takesThePlaceOf(activity, ended) && (was.travel || was.drawn)) {
+
+            stretch = { ...stretch, [ended.end]: { ...was, travel: 0, drawn: 0 } }
+
+        }
+
+    }
+
+    if ((head === state.head) && (tail === state.tail) && (activity === state.activity) && (stretch === state.stretch)) return state
+
+    return { head, tail, activity, stretch }
 
 }
 
@@ -346,11 +388,14 @@ const takesThePlaceOf = (activity: EndActivity, before: EndActivity) =>
 // The writer follows the record. Where a step stops naming an activity, and not by the activity's own event, the
 // follower is given what the record stopped naming, in that step, after the record is assigned: the scroller ends the
 // thing itself there, at the one place the record is told. That is where the activity's end no longer owns it (the
-// tie), and where another activity takes its place (taken): the record holds one, so what it names is all there is
+// tie), and where another activity takes its place (taken): the record holds one, so what it names is all there is.
+// An end left because rows took its cell is handed over in the same step, before the follower: a mark the scroller
+// kept there was measured before those rows, and goes at the one place the record is told
 export const createEndMachine = () => {
 
     let state = END_MACHINE_INITIAL
     let follower: ((ended: EndActivity, taken: boolean) => void) | null = null
+    let rowsFollower: ((end: End) => void) | null = null
 
     return {
         tell: (event: EndEvent) => {
@@ -359,6 +404,8 @@ export const createEndMachine = () => {
 
             state = stepEndMachine(state, event)
 
+            if (rowsFollower && (event.type == 'invalidated') && (event.cause == 'rows')) rowsFollower(event.end)
+
             if (!follower || (activity.at == 'idle')) return
 
             if (tieActivity(state.head, state.tail, activity).at == 'idle') follower(activity, false)
@@ -366,8 +413,9 @@ export const createEndMachine = () => {
 
         },
         read: () => state,
-        follow: (fn: (ended: EndActivity, taken: boolean) => void) => {
+        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void) => {
             follower = fn
+            rowsFollower = rows
         },
     }
 
@@ -397,6 +445,9 @@ export const endMarkAt = (state: EndMachineState, end: End): number | null => {
     return ((region.at == 'standing') || (region.at == 'asking')) ? region.mark : null
 
 }
+
+// what a pull past an end has travelled, what of that is drawn, and whether the viewport was short of the mark there
+export const endStretchAt = (state: EndMachineState, end: End): EndStretch => state.stretch[end]
 
 // The activity's readings. Scrolling is held at an end. One viewport has one glide, so its reading takes no end: a glide
 // is out once its scroll has been started, and a return that is decided and not started is no glide yet

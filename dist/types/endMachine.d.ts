@@ -12,7 +12,6 @@ export type EndRegion = {
 } | {
     at: 'asking';
     mark: number;
-    why: EndReason;
 };
 export type EndActivity = {
     at: 'idle';
@@ -20,8 +19,6 @@ export type EndActivity = {
     at: 'past';
     end: End;
     clock: boolean;
-    travel: number;
-    drawn: number;
 } | {
     at: 'returning';
     end: End;
@@ -31,10 +28,19 @@ export type EndActivity = {
     at: 'held';
     end: End;
 };
+export type EndStretch = {
+    travel: number;
+    drawn: number;
+    short: boolean;
+};
 export type EndMachineState = {
     head: EndRegion;
     tail: EndRegion;
     activity: EndActivity;
+    stretch: {
+        head: EndStretch;
+        tail: EndStretch;
+    };
 };
 export type EndEvent = {
     type: 'runEnded';
@@ -60,6 +66,11 @@ export type EndEvent = {
     read: 'stretch';
     travel: number;
     drawn: number;
+    short: boolean;
+} | {
+    type: 'scrolled';
+    end: End;
+    read: 'closed';
 } | {
     type: 'scrolled';
     end: End;
@@ -86,6 +97,7 @@ export type EndEvent = {
 } | {
     type: 'invalidated';
     end: End;
+    cause?: 'rows';
 } | {
     type: 'returned';
     way: 'glide' | 'slide';
@@ -108,13 +120,14 @@ export declare const stepEndMachine: (state: EndMachineState, event: EndEvent) =
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;
-    follow: (fn: (ended: EndActivity, taken: boolean) => void) => void;
+    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void) => void;
 };
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndAsking: (state: EndMachineState, end: End) => boolean;
 export declare const endReasonAt: (state: EndMachineState, end: End) => EndReason | null;
 export declare const endMarkAt: (state: EndMachineState, end: End) => number | null;
+export declare const endStretchAt: (state: EndMachineState, end: End) => EndStretch;
 export declare const isEndHeld: (state: EndMachineState, end: End) => boolean;
 export declare const isGliding: (state: EndMachineState) => boolean;
 export declare const glideTarget: (state: EndMachineState) => number | null;

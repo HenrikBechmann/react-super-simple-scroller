@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning } from './endMachine'
+import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -770,14 +770,15 @@ const useIntersections = ({
     // is the end indicator, which stands in the content on the end's mark (shown is what it reads at that end: null,
     // 'end', 'failed' or 'searching', and shownAt is the mark it stands on; readEndIndicators)
     const endStateRef = useRef({
-        head:{markFromAxis:null, reaskOpen:false, gestureTimeoutID:null, travel:0, drawn:0, short:false, shown:null, shownAt:null},
-        tail:{markFromAxis:null, reaskOpen:false, gestureTimeoutID:null, travel:0, drawn:0, short:false, shown:null, shownAt:null},
+        head:{markFromAxis:null, reaskOpen:false, gestureTimeoutID:null, shown:null, shownAt:null},
+        tail:{markFromAxis:null, reaskOpen:false, gestureTimeoutID:null, shown:null, shownAt:null},
         glidingTo:null,
         sliding:null,
         touches:new Set(),
         touchAt:null,
         rereadOwed:false,
         restOwed:false,
+        leaveOwed:false,
         inputAt:-Infinity,
     })
 
@@ -1005,22 +1006,38 @@ const useIntersections = ({
 
     }
 
-    // Rows have arrived at an end: it is not the end of the data, and a state standing there is left. Its mark no
-    // longer applies, so a return waiting on its timer is dropped and one running is stopped where it is: the
-    // viewport is never taken over new rows
-    const leaveEndState = (end) => {
+    // Rows have taken an end's cell: the declared end state hands the end over in the step it is told so (followEnd),
+    // from a fill that is part way through its change to the list or from the leaving below. A mark kept there was
+    // measured before those rows, whatever kept it (a fetch open at that end keeps one through any other leaving,
+    // bothMarksStandAt), so it goes here with its timer, and the end stands on nothing until it is entered again.
+    // The viewport is not read here: what the leaving reads of it is left owed to the fill's end (leaveEndState)
+    const dropEndMark = (end) => {
 
         const state = endStateRef.current[end]
-
-        // told before the mark is tested: an end that is known and was never entered has no mark, and rows placed
-        // there end its memory as they end a standing one's
-        tellEnd({type: 'invalidated', end})
 
         if (state.markFromAxis === null) return
 
         clearTimeout(state.gestureTimeoutID)
         state.gestureTimeoutID = null
         state.markFromAxis = null
+
+        endStateRef.current.leaveOwed = true
+
+    }
+
+    // Rows have arrived at an end: it is not the end of the data, and a state standing there is left. Its mark no
+    // longer applies, so a return waiting on its timer is dropped and one running is stopped where it is: the
+    // viewport is never taken over new rows. Called when the fill is done, it takes what the fill's own tells left
+    // owed as well, at whichever end
+    const leaveEndState = (end) => {
+
+        // told whether or not a mark stands: an end that is known and was never entered has no mark, and rows
+        // placed there end its memory as they end a standing one's. The mark goes in the tell (dropEndMark)
+        tellEnd({type: 'invalidated', end, cause: 'rows'})
+
+        if (!endStateRef.current.leaveOwed) return
+
+        endStateRef.current.leaveOwed = false
 
         yieldBringBack()
 
@@ -1327,9 +1344,9 @@ const useIntersections = ({
     // kept, wherever the viewport is. There the ends are one place. On every list at most one end is out at a time:
     // the declared end state holds one activity, and what it named at an end (its gesture's clock, its stretch) is
     // ended as the other end's takes its place (stopEndedActivity). What a stretch leaves between pixels at an end
-    // (its travel, and a drawn gap short of the mark) is no activity, and the record does not name it: an end that
-    // goes out closes that at the other end itself (closeOtherEnd). And while one end holds the scroll the other
-    // reads nothing past its mark (otherEndHolds)
+    // (its travel, and a drawn gap short of the mark) is no activity, and no activity's ending takes it: an end that
+    // goes out tells the record to close that at the other end (closeOtherEnd). And while one end holds the scroll
+    // the other reads nothing past its mark (otherEndHolds)
     const restsAreOne = () => {
 
         if (!isEndFixed('head') || !isEndFixed('tail') || !insideEndState('head') || !insideEndState('tail')) return false
@@ -1342,9 +1359,7 @@ const useIntersections = ({
 
     const closeOtherEnd = (end) => {
 
-        const other = endStateRef.current[(end == 'tail') ? 'head' : 'tail']
-
-        other.travel = other.drawn = 0
+        tellEnd({type: 'scrolled', end: (end == 'tail') ? 'head' : 'tail', read: 'closed'})
 
     }
 
@@ -1364,15 +1379,12 @@ const useIntersections = ({
     // not pulled in: it stops growing. The write is made in the scroll event, outside the queue, so that the content
     // is drawn where the hand is in the event's own frame: every write of the axis reads it in the same turn, so
     // none is lost to this one. A viewport the browser has brought to the mark or inside it, over an axis a pull
-    // left between pixels, has its axis put on a whole one (settleAxisAtEnd)
+    // left between pixels, has its axis put on a whole one (settleAxisAtEnd). The pull's figures are the record's
+    // (endStretchAt): each reading made here is told, and the next is measured from what the record holds
     const drawEndElastic = (end) => {
 
-        const state = endStateRef.current[end]
-
         if (!isEndFixed(end) || !insideEndState(end)) {
-            state.travel = state.drawn = 0
-            state.short = false
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
             return
         }
 
@@ -1382,22 +1394,23 @@ const useIntersections = ({
             held = otherEndHolds(end),
             gap = held ? 0 : Math.max(past, 0),
             cap = endElasticCap(viewportDim),
-            moved = gap - state.drawn
+            stretch = endStretchAt(readEnd(), end),
+            moved = gap - stretch.drawn
 
         if (gap > 0) closeOtherEnd(end)
 
         if (held || (moved <= 0)) {
-            state.drawn = gap
-            state.travel = elasticTravelAt(gap, cap)
-            state.short = past <= -1
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: state.travel, drawn: gap})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, cap), drawn: gap, short: past <= -1})
             if (!gap && !Number.isInteger(axis)) settleAxisAtEnd(end)
             return
         }
 
-        if (!state.travel && !endStateRef.current.touches.size && (isScrollInputRecent() || (state.short && !restsAreOne()))) {
+        if (!stretch.travel && !endStateRef.current.touches.size && (isScrollInputRecent() || (stretch.short && !restsAreOne()))) {
 
-            const rest = axisAt(measureEndMark(end)), seat = (end == 'tail') ? Math.ceil(rest) : Math.floor(rest)
+            const
+                state = endStateRef.current[end],
+                rest = axisAt(measureEndMark(end)),
+                seat = (end == 'tail') ? Math.ceil(rest) : Math.floor(rest)
 
             setAxisPosition(isH ? seat : 0, isH ? 0 : seat)
             readEndElastic(end)
@@ -1411,16 +1424,14 @@ const useIntersections = ({
         }
 
         const
-            travel = state.travel + moved,
+            travel = stretch.travel + moved,
             damped = elasticGapAt(travel, cap),
-            along = Math.ceil(gap - Math.max(damped, state.drawn)),
+            along = Math.ceil(gap - Math.max(damped, stretch.drawn)),
             position = axis + ((end == 'tail') ? along : -along)
 
         setAxisPosition(isH ? position : 0, isH ? 0 : position)
 
-        state.travel = travel
-        state.drawn = gap - along
-        tellEnd({type: 'scrolled', end, read: 'stretch', travel, drawn: gap - along})
+        tellEnd({type: 'scrolled', end, read: 'stretch', travel, drawn: gap - along, short: stretch.short})
 
     }
 
@@ -1429,12 +1440,8 @@ const useIntersections = ({
     // next scroll event is measured from there
     const readEndElastic = (end) => {
 
-        const state = endStateRef.current[end]
-
         if (!isEndFixed(end) || !insideEndState(end)) {
-            state.travel = state.drawn = 0
-            state.short = false
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
             return
         }
 
@@ -1445,10 +1452,7 @@ const useIntersections = ({
 
         if (gap > 0) closeOtherEnd(end)
 
-        state.drawn = gap
-        state.travel = elasticTravelAt(gap, endElasticCap(viewportDim))
-        state.short = past <= -1
-        tellEnd({type: 'scrolled', end, read: 'stretch', travel: state.travel, drawn: gap})
+        tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, endElasticCap(viewportDim)), drawn: gap, short: past <= -1})
 
     }
 
@@ -1886,7 +1890,7 @@ const useIntersections = ({
     // one), and hands what it stopped naming to this, inside that step: what the scroller keeps of the activity is
     // ended here, so that no hold, clock, stretch or return outlives its end, or runs on beside what took its place.
     // Only what the record named is ended: the hold where it is that end's, the glide where it runs to that target.
-    // The stretch is zeroed as a reading away from the end zeroes it (drawEndElastic). A slide whose end is left
+    // The stretch is the record's own, and goes there in the same step (endMachine). A slide whose end is left
     // leaves the content where it is, as input leaves it (foldSlide); one whose place is taken is ended where it was
     // going, on the mark the axis already has (slideToEndMark), since what took its place stands on a mark. The
     // viewport is not read here: the caller is part way through its own change to the list. A return stopped here
@@ -1909,9 +1913,7 @@ const useIntersections = ({
 
             clearTimeout(atEnd.gestureTimeoutID)
             atEnd.gestureTimeoutID = null
-            atEnd.travel = atEnd.drawn = 0
             if (taken) state.rereadOwed = true
-            else atEnd.short = false
 
         } else if (!viewport) {
 
@@ -1939,7 +1941,7 @@ const useIntersections = ({
 
     }
 
-    followEnd(stopEndedActivity)
+    followEnd(stopEndedActivity, dropEndMark)
 
     // A wheel along the list's axis is input; one across it, or a pinch, does not scroll this list. A wheel measured
     // in pixels is offered to the take, whichever way it goes: one across the list is still the scroller's while a
