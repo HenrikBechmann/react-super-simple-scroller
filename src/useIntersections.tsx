@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed } from './endMachine'
+import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -1226,6 +1226,8 @@ const useIntersections = ({
 
                 if (viewportRef.current) readViewportAtEnd(end, false, true)
 
+                if (isIdle(readEnd())) rereadEndsIfOwed()
+
             } finally {
 
                 requestIntersectionsConnect()
@@ -1637,13 +1639,22 @@ const useIntersections = ({
     }
 
     // The record is told first, and what it held as owed is taken with that. A held viewport is read by nothing
-    // (readViewportAtEnd): a reading that is owed stays owed under a hold (endMachine: reread)
+    // (readViewportAtEnd): a reading that is owed stays owed under a hold (endMachine: reread). A reading owed with
+    // an ask is the reading of the pull whose clock was stopped or refused, made late: it is made as a pull's is, so
+    // the pull's clock is armed only if the viewport is still past the mark, the record refuses it as it would any
+    // pull's, and the ask is the clock's to make. Where a pull's reading would not be taken (the end is being asked
+    // already, or a glide is running) and at an end the host has fixed, the reading asks nothing. What is owed is
+    // read before the tell that takes it
     const rereadEnds = () => {
+
+        const
+            askOwed = {head: isAskOwed(readEnd(), 'head'), tail: isAskOwed(readEnd(), 'tail')},
+            asks = (end) => askOwed[end] && !isEndFixed(end) && insideEndState(end) && !isGliding(readEnd())
 
         tellEnd({type: 'reread'})
 
-        readViewportAtEnd('head', false)
-        readViewportAtEnd('tail', false)
+        readViewportAtEnd('head', asks('head'))
+        readViewportAtEnd('tail', asks('tail'))
 
         readEndIndicators()
 
@@ -1739,7 +1750,9 @@ const useIntersections = ({
     // answered are added at the end and leave the state (leaveEndState). An empty or failed answer stands the state
     // up again on the mark it kept, and a viewport the answer finds past it is returned by a reading that does not ask
     // again. This is the timer's end: a gesture's sends its ask, and any other takes the reading again. An end the
-    // host has fixed (operations.fixedEnds) is not asked: its gesture is brought back by the reading that asks nothing
+    // host has fixed (operations.fixedEnds) is not asked: its gesture is brought back by the reading that asks nothing.
+    // The timer's turn follows no input, so no input's end will read after it: where it leaves the record idle, a
+    // reading left owed is taken here
     const bringBackToEndMark = (end, ask) => {
 
         endStateRef.current[end].gestureTimeoutID = null
@@ -1750,6 +1763,8 @@ const useIntersections = ({
         else if (insideEndState(end)) reaskEnd(end)
         else tellEnd({type: 'gestureEnded', end, part: 'clock', ask: false, finger: endStateRef.current.touches.size > 0})
 
+        if (isIdle(readEnd())) rereadEndsIfOwed()
+
     }
 
     // The bring-back of a viewport past the mark, where the end stands: made inside a task of the queue (the
@@ -1759,7 +1774,9 @@ const useIntersections = ({
     // running to the same position is not started again. None is made under a held touch: the list stays where the
     // finger holds it, and the touch's end reads the viewport (onEndTouchEnd). A return that finds the viewport
     // inside the mark ends with nothing started, so nothing of its own will end later: a reading left owed while it
-    // waited its turn is taken here
+    // waited its turn is taken here. A return that leaves before that (the end no longer stands or is no longer the
+    // record's, a touch holds the list) takes it where the clock's end told above leaves the record idle; where a
+    // pull still stands under the finger, the touch's end reads
     const glideToEndMark = (end) => {
 
         const state = endStateRef.current[end]
@@ -1768,7 +1785,12 @@ const useIntersections = ({
         state.gestureTimeoutID = null
         tellEnd({type: 'gestureEnded', end, part: 'clock', ask: false, finger: endStateRef.current.touches.size > 0})
 
-        if (!viewportRef.current || !endStands(end) || !endOwnsActivity(end) || endStateRef.current.touches.size) return
+        if (!viewportRef.current) return
+
+        if (!endStands(end) || !endOwnsActivity(end) || endStateRef.current.touches.size) {
+            if (isIdle(readEnd())) rereadEndsIfOwed()
+            return
+        }
 
         const
             mark = measureEndMark(end),
@@ -1787,11 +1809,13 @@ const useIntersections = ({
         // read before the tell: after it the record names this target, whether or not a scroll to it is running
         const running = glideTarget(readEnd()) === position
 
+        // the handle of the scroll is written before the tell that names its target: the follower, called inside that
+        // tell for what the step has ended, stops a running scroll by its handle, and this one is not what ended
+        endStateRef.current.glidingTo = position
         tellEnd({type: 'gestureEnded', end, part: 'return', way: 'glide', target: position})
 
         if (running) return
 
-        endStateRef.current.glidingTo = position
         viewportRef.current.scrollTo(isH ? {left:position, behavior:'smooth'} : {top:position, behavior:'smooth'})
 
     }

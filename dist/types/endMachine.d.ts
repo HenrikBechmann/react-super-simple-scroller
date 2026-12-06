@@ -19,6 +19,7 @@ export type EndActivity = {
     at: 'past';
     end: End;
     clock: boolean;
+    ask: boolean;
 } | {
     at: 'returning';
     end: End;
@@ -33,6 +34,7 @@ export type EndStretch = {
     drawn: number;
     short: boolean;
 };
+export type EndOwed = 'none' | 'reading' | 'ask';
 export type EndMachineState = {
     head: EndRegion;
     tail: EndRegion;
@@ -40,6 +42,10 @@ export type EndMachineState = {
     stretch: {
         head: EndStretch;
         tail: EndStretch;
+    };
+    owed: {
+        head: EndOwed;
+        tail: EndOwed;
     };
 };
 export type EndEvent = {
@@ -60,6 +66,7 @@ export type EndEvent = {
     mark: number;
     past: boolean;
     armed: boolean;
+    ask: boolean;
 } | {
     type: 'scrolled';
     end: End;
@@ -114,6 +121,8 @@ export type EndEvent = {
 } | {
     type: 'shifted';
     delta: number;
+} | {
+    type: 'reread';
 };
 export declare const END_MACHINE_INITIAL: EndMachineState;
 export declare const stepEndMachine: (state: EndMachineState, event: EndEvent) => EndMachineState;
@@ -134,3 +143,5 @@ export declare const glideTarget: (state: EndMachineState) => number | null;
 export declare const isEndSliding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndClockRunning: (state: EndMachineState, end: End) => boolean;
 export declare const isIdle: (state: EndMachineState) => boolean;
+export declare const isReadingOwed: (state: EndMachineState) => boolean;
+export declare const isAskOwed: (state: EndMachineState, end: End) => boolean;

@@ -526,3 +526,6 @@ export const isIdle = (state: EndMachineState) => state.activity.at == 'idle'
 
 // a reading of the viewport is owed at an end, the head's or the tail's
 export const isReadingOwed = (state: EndMachineState) => (state.owed.head != 'none') || (state.owed.tail != 'none')
+
+// the reading owed at an end carries an ask: the ask of the clock that was stopped or refused there
+export const isAskOwed = (state: EndMachineState, end: End) => state.owed[end] == 'ask'
