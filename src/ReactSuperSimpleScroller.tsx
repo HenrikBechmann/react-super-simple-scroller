@@ -610,7 +610,7 @@ const Viewport = (props) =>{
     // ===================[ breakout code to use* modules ]======================
 
     const 
-        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isFetchOpenAt, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, clearQuietMarks, clearQuietAt, isEndAskAt, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
+        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, clearQuietMarks, clearQuietAt, isEndAskAt, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
 
             scrollerName,
 
@@ -731,7 +731,6 @@ const Viewport = (props) =>{
             trimCradle,
             fillCradle,
             updateCurrentAxisReferenceID,
-            isFetchOpenAt,
             isEndFixed,
             markQuiet,
             isQuietAt,

@@ -5,7 +5,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 
 import { createBand, createContainer, setPlaceholderSpread, clearPlaceholderSpread, removeEmptyBands, isValidID, reportError, reportFailed, reportWarning, errorMessage } from './utilities'
-import { DefaultPlaceholder, DefaultEndIndicator, placeholderID } from './placeholders'
+import { DefaultPlaceholder, DefaultEndIndicator, placeholderID, placeholdersStandAt } from './placeholders'
 import { isEndKnown, isEndAsking, endReasonAt } from './endMachine'
 
 // Two ways to grow the cradle, chosen by operations.placeholderCap.
@@ -493,6 +493,24 @@ const useCells = ({
 
     const endID = (direction) => (direction == 'forward')?portalIDListRef.current.at(-1):portalIDListRef.current[0]
 
+    // What is being fetched at an end is told to the declared end state where it changes (endMachine). Each tell
+    // says what stands now, read from the fill's own stores: placeholders at that end, the one ask out, and the end's
+    // own ask waiting
+    const tellStandingAt = (direction) => {
+        const placeholders = placeholdersStandAt(placeholderState(), portalIDListRef.current, direction)
+        tellEnd({type: 'fetch', end: (direction == 'forward')?'tail':'head', placeholders})
+    }
+
+    const tellAskOut = () => {
+        const direction = placeholderState().pending?.direction
+        tellEnd({type: 'fetch', end: 'head', out: direction == 'backward'})
+        tellEnd({type: 'fetch', end: 'tail', out: direction == 'forward'})
+    }
+
+    const tellAskWaiting = (direction, waiting) => {
+        tellEnd({type: 'fetch', end: (direction == 'forward')?'tail':'head', waiting})
+    }
+
     // the one end memory: the host's last answer at this end closed the run, with nothing (end) or with a failure.
     // The end state reads it too (useIntersections marks through it). It carries no scroll position: the state's snap
     // moves the viewport with no input, and a mark keyed on the position dropped on every shift and asked again
@@ -565,7 +583,10 @@ const useCells = ({
 
         state.quiet[direction] = null
 
-        if (placeholderCap() > 0) state.endAsk[direction] = {cradleActual: cradleActualRef.current, endID: endID(direction)}
+        if (placeholderCap() > 0) {
+            state.endAsk[direction] = {cradleActual: cradleActualRef.current, endID: endID(direction)}
+            tellAskWaiting(direction, true)
+        }
 
     }
 
@@ -726,6 +747,8 @@ const useCells = ({
             ? placeForward(packs, (id, entry) => placeholderPortal(id, entry))
             : placeBackward(packs, (id, entry) => placeholderPortal(id, entry))
 
+        tellStandingAt(direction)
+
         return n
 
     }
@@ -784,6 +807,7 @@ const useCells = ({
             if (!count) return
 
             cellPortalListRef.current = placeForward(packs, (id, entry) => placeholderPortal(id, entry))
+            tellStandingAt('forward')
             setPortalRenderList(cellPortalListRef.current)
             updateCurrentAxisReferenceID()
 
@@ -859,6 +883,8 @@ const useCells = ({
             endAsk: roomAtEnd !== null,
         }
 
+        tellAskOut()
+
         issueAsk(state.pending)
 
     }
@@ -928,6 +954,7 @@ const useCells = ({
 
         if (!count) { // every position has been trimmed, or the end state's ask no longer stands; there is nothing to fill
             state.pending = null
+            tellAskOut()
             sendNextAsk()
             return
         }
@@ -956,6 +983,7 @@ const useCells = ({
         clearTimeout(pending.ceilingTimer)
         pending.controller?.abort()
         state.pending = null
+        tellAskOut()
 
     }
 
@@ -1007,6 +1035,7 @@ const useCells = ({
         }
 
         state.pending = null
+        tellAskOut()
 
         const
             {startCode, direction, referenceID, count, endAsk} = pending,
@@ -1017,7 +1046,10 @@ const useCells = ({
         // are as they were). Otherwise it is neither rows nor the end of the data, and that end is filled as any other
         const endAskStands = endAsk && isEndAskAt(direction)
 
-        if (endAsk) state.endAsk[direction] = null
+        if (endAsk) {
+            state.endAsk[direction] = null
+            tellAskWaiting(direction, false)
+        }
 
         if (endAsk && !endAskStands) {
             fillWithPlaceholders()
@@ -1123,6 +1155,8 @@ const useCells = ({
         // ground: the declared end state is told here, as the memory itself is only found stale at its next read.
         // Rows are named as the cause: a mark that end kept was measured before them, and goes in the tell
         portalIDList[index] = id
+        if (index == 0) tellStandingAt('backward')
+        if (index == portalIDList.length - 1) tellStandingAt('forward')
         if (index == 0) tellEnd({type: 'invalidated', end: 'head', cause: 'rows'})
         if (index == portalIDList.length - 1) tellEnd({type: 'invalidated', end: 'tail', cause: 'rows'})
         cellDataListRef.current[index] = cellPack
@@ -1283,6 +1317,8 @@ const useCells = ({
         // a cell taken out at an end takes the ground of that end's memory, as a row that takes the cell does. No
         // row has come there, so no cause is named: a mark a fetch open at that end keeps is the one its answer of
         // no rows stands the state on again
+        tellStandingAt('backward')
+        tellStandingAt('forward')
         if (endID('backward') !== headID) tellEnd({type: 'invalidated', end: 'head'})
         if (endID('forward') !== tailID) tellEnd({type: 'invalidated', end: 'tail'})
 
@@ -1295,16 +1331,6 @@ const useCells = ({
             leadTailblockBand: leadTailblockBandRef.current,
             cradleActual,
         })
-
-    }
-
-    // a fetch is open at an end while placeholders stand there, an ask for it is out, or the end state's ask for it
-    // waits its turn
-    const isFetchOpenAt = (end) => {
-
-        const direction = (end == 'tail')?'forward':'backward'
-
-        return !!standingAt(direction).length || (placeholderState().pending?.direction == direction) || endAskStandsAt(direction)
 
     }
 
@@ -1586,6 +1612,8 @@ const useCells = ({
         abortFetches()
         clearQuietMarks()
         state.map.clear()
+        tellStandingAt('backward')
+        tellStandingAt('forward')
         state.generation++
     }
 
@@ -1594,7 +1622,6 @@ const useCells = ({
         withdrawPlaceholders,
         abortFetches,
         clearPlaceholders,
-        isFetchOpenAt,
         isEndFixed,
         isCellScrollRestored,
         markQuiet,

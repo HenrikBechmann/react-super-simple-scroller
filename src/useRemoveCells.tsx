@@ -11,6 +11,7 @@
 import React from 'react'
 
 import { removeEmptyBands } from './utilities'
+import { placeholdersStandAt } from './placeholders'
 
 const useRemoveCells = ({
 
@@ -51,7 +52,10 @@ const useRemoveCells = ({
             forwardCellIDsToRemove = forwardCellsToRemoveCount?portalIDList.splice(-forwardCellsToRemoveCount):[],
             backwardCellIDsToRemove = portalIDList.splice(0,backwardCellsToRemoveCount)
 
-        // the row at a trimmed end has changed: what was known of the data's end there no longer holds (endMachine)
+        // the row at a trimmed end has changed: what stands there is told, and what was known of the data's end there
+        // no longer holds (endMachine)
+        if (forwardCellsToRemoveCount) tellEnd({type: 'fetch', end: 'tail', placeholders: placeholdersStandAt(placeholdersRef.current, portalIDList, 'forward')})
+        if (backwardCellsToRemoveCount) tellEnd({type: 'fetch', end: 'head', placeholders: placeholdersStandAt(placeholdersRef.current, portalIDList, 'backward')})
         if (forwardCellsToRemoveCount) tellEnd({type: 'invalidated', end: 'tail'})
         if (backwardCellsToRemoveCount) tellEnd({type: 'invalidated', end: 'head'})
 

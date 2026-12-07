@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed } from './endMachine'
+import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -77,7 +77,6 @@ const useIntersections = ({
     fillCradle,
     updateCurrentAxisReferenceID,
     trimCradle,
-    isFetchOpenAt,
     isEndFixed,
     markQuiet,
     isQuietAt,
@@ -218,7 +217,7 @@ const useIntersections = ({
                 : (spanFromViewportStart(headblockRef.current).start >= tail.viewportSpan) ? 'head'
                 : null
 
-        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpenAt(outrunEnd))) {
+        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
 
             assertIntersectionsDisconnect()
 
@@ -318,7 +317,7 @@ const useIntersections = ({
         // Past an end the host has answered empty at there is no cradle to bring: the content ends where it ends, and
         // the end state brings the viewport back to its mark (bringBackToEndMark). The re-ask's open fetch is the
         // state's own, not a bet that rows are coming, so the end stands through it
-        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpenAt(outrunEnd))) {
+        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
 
             assertIntersectionsDisconnect()
 
@@ -794,7 +793,7 @@ const useIntersections = ({
 
         if (quietMarkStandsAt(directionAt(end))) return state.markFromAxis !== null
 
-        if (!state.reaskOpen && !isFetchOpenAt(end)) state.markFromAxis = null
+        if (!state.reaskOpen && !isFetchOpen(readEnd(), end)) state.markFromAxis = null
 
         return false
 
@@ -1254,7 +1253,7 @@ const useIntersections = ({
 
         const { viewportDim } = endGeometry('tail')
 
-        return isFetchOpenAt('head') && !isQuietAt('backward') &&
+        return isFetchOpen(readEnd(), 'head') && !isQuietAt('backward') &&
             (forwardEdgeAtHeadRest(viewportDim) > (rowsEdgeAt('tail') + endSlack('tail')))
 
     }
@@ -2137,9 +2136,9 @@ const useIntersections = ({
 
             await fillCradle()
 
-            if (!isFetchOpenAt(end) && (cellsAtEnd() > cellsBefore)) leaveEndState(end)
+            if (!isFetchOpen(readEnd(), end) && (cellsAtEnd() > cellsBefore)) leaveEndState(end)
 
-            if (cellsAtEnd() > cellsBefore || isFetchOpenAt(end)) return false
+            if (cellsAtEnd() > cellsBefore || isFetchOpen(readEnd(), end)) return false
 
             // the end memory itself is read, not the declared end state: a re-ask waiting its turn behind this
             // task has the end asked already while its memory still stands, and it is the memory that says the

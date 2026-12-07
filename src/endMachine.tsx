@@ -24,8 +24,11 @@
 // a slide back; whether a glide is out, and to where; an end's stretch; whether a reading is owed; and, where the
 // viewport comes to rest, whether anything is under way. The fields keep one activity, as the record does: what the
 // record stops naming is ended in them in that step (the follower, below), and a gesture's clock is started only
-// where the record names it. One thing the scroller still reads from the fields: whether an end stands through a
-// fetch that is open there. The record has no cell for a fetch.
+// where the record names it.
+//
+// What is being fetched at an end (EndFetch) is told here by the fill, where it changes: placeholders standing at the
+// end, an ask out toward it, and the end's own ask waiting. The scroller reads whether a fetch is open at an end from
+// the record (isFetchOpen), as it reads the rest.
 //
 // An end's elastic stretch (EndStretch) is kept here and nowhere else: the elastic adds a pull's figures up from one
 // scroll to the next, tells each reading, and measures the next from what the record holds. It is kept for the end
@@ -62,9 +65,15 @@ export type EndStretch = { travel: number, drawn: number, short: boolean }
 // it stands in for
 export type EndOwed = 'none' | 'reading' | 'ask'
 
+// What is being fetched at an end: placeholders stand there, for rows that are asked for or about to be; an ask is out
+// toward it; the end's own ask waits, to be made or to be answered. That ask is the one a gesture past the mark makes
+// with placeholders on: it stands none, and is made on the row at the end
+export type EndFetch = { placeholders: boolean, out: boolean, waiting: boolean }
+
 export type EndMachineState = {
     head: EndRegion, tail: EndRegion, activity: EndActivity,
     stretch: { head: EndStretch, tail: EndStretch }, owed: { head: EndOwed, tail: EndOwed },
+    fetch: { head: EndFetch, tail: EndFetch },
 }
 
 // An event carries what its site has read and the record cannot know: a mark, a reason, whether input is recent,
@@ -74,7 +83,8 @@ export type EndMachineState = {
 // gap opens ('closed'), or an arrival that holds the scrolling at a fixed end ('arrival'). 'gestureEnded' is the
 // clock running out ('clock', which asks an open end again and decides the return) and the return starting
 // ('return'). The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
-// again, each against its mark: it takes what the ends are owed.
+// again, each against its mark: it takes what the ends are owed. 'fetch' carries the one fact of an end's fetch that
+// has changed.
 export type EndEvent =
     | { type: 'runEnded', end: End, reason: EndReason }
     | { type: 'arrived', end: End, mark: number, enters: boolean, inputRecent: boolean, finger: boolean }
@@ -87,6 +97,7 @@ export type EndEvent =
     | { type: 'gestureEnded', end: End, part: 'return', way: 'glide' | 'slide', target: number }
     | { type: 'answered', end: End, outcome: 'rows' | 'none' | 'failed' }
     | { type: 'invalidated', end: End, cause?: 'rows' }
+    | { type: 'fetch', end: End, placeholders?: boolean, out?: boolean, waiting?: boolean }
     | { type: 'returned', way: 'glide' | 'slide' }
     | { type: 'holdReleased' }
     | { type: 'resized', end: End, mark: number }
@@ -102,8 +113,11 @@ const STILL: EndStretch = { travel: 0, drawn: 0, short: false }
 
 const NOTHING_OWED: EndMachineState['owed'] = { head: 'none', tail: 'none' }
 
+const NO_FETCH: EndFetch = { placeholders: false, out: false, waiting: false }
+
 export const END_MACHINE_INITIAL: EndMachineState = {
     head: AWAY, tail: AWAY, activity: IDLE, stretch: { head: STILL, tail: STILL }, owed: NOTHING_OWED,
+    fetch: { head: NO_FETCH, tail: NO_FETCH },
 }
 
 const ownsActivity = (region: EndRegion) => (region.at == 'standing') || (region.at == 'asking')
@@ -142,7 +156,7 @@ const clockStopped = (activity: EndActivity, end: End, stretch: EndMachineState[
 
 export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMachineState => {
 
-    let { head, tail, activity, stretch, owed } = state
+    let { head, tail, activity, stretch, owed, fetch } = state
 
     const
         regionAt = (end: End) => (end == 'head') ? head : tail,
@@ -156,6 +170,15 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
             const what: EndOwed = (ask || (owed[end] == 'ask')) ? 'ask' : 'reading'
 
             if (owed[end] != what) owed = { ...owed, [end]: what }
+
+        },
+        setFetch = (end: End, placeholders: boolean, out: boolean, waiting: boolean) => {
+
+            const was = fetch[end]
+
+            if ((was.placeholders != placeholders) || (was.out != out) || (was.waiting != waiting)) {
+                fetch = { ...fetch, [end]: { placeholders, out, waiting } }
+            }
 
         }
 
@@ -324,10 +347,29 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         // what was known of this end no longer holds: its row has changed, the host has reset or re-fetched, rows
         // have come there, or its ask could not be made. The record steps the same for each; rows are named as the
-        // cause for the writer, which hands that end to the scroller (createEndMachine)
+        // cause for the writer, which hands that end to the scroller (createEndMachine). The end's own ask was made
+        // on what was known there, and waits no longer: it is answered or dropped, or the row it was made on has gone
         case 'invalidated': {
 
-            if (regionAt(event.end).at != 'away') setRegion(event.end, AWAY)
+            const { end } = event, was = fetch[end]
+
+            if (regionAt(end).at != 'away') setRegion(end, AWAY)
+
+            setFetch(end, was.placeholders, was.out, false)
+
+            break
+
+        }
+
+        // one fact of this end's fetch has changed: placeholders have come to stand there or the last has gone, an
+        // ask toward it has gone out or come back, or the end's own ask is to be made or has been answered. That ask
+        // stands no placeholders: where they come to stand, the row it was made on is the end's no longer
+        case 'fetch': {
+
+            const { end } = event, was = fetch[end]
+
+            setFetch(end, event.placeholders ?? was.placeholders, event.out ?? was.out,
+                event.placeholders ? false : (event.waiting ?? was.waiting))
 
             break
 
@@ -422,9 +464,10 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
     if ((event.type == 'scrolled') && (event.read == 'clock') && event.past && event.armed && ownsActivity(regionAt(event.end)) &&
         !((activity.at == 'past') && (activity.end == event.end) && activity.clock)) owe(event.end, event.ask)
 
-    if ((head === state.head) && (tail === state.tail) && (activity === state.activity) && (stretch === state.stretch) && (owed === state.owed)) return state
+    if ((head === state.head) && (tail === state.tail) && (activity === state.activity) && (stretch === state.stretch) &&
+        (owed === state.owed) && (fetch === state.fetch)) return state
 
-    return { head, tail, activity, stretch, owed }
+    return { head, tail, activity, stretch, owed, fetch }
 
 }
 
@@ -529,3 +572,12 @@ export const isReadingOwed = (state: EndMachineState) => (state.owed.head != 'no
 
 // the reading owed at an end carries an ask: the ask of the clock that was stopped or refused there
 export const isAskOwed = (state: EndMachineState, end: End) => state.owed[end] == 'ask'
+
+// a fetch is open at an end: rows may yet come there, or an answer that says none will
+export const isFetchOpen = (state: EndMachineState, end: End) => {
+
+    const { placeholders, out, waiting } = state.fetch[end]
+
+    return placeholders || out || waiting
+
+}

@@ -34,6 +34,11 @@ export const createPlaceholderState = () => ({
     endAsk: {forward: null, backward: null},
 })
 
+// placeholders stand at an end where the cell at that end is one placed for it. A run grows at its far end, so the
+// cell at the end is the last of it to go
+export const placeholdersStandAt = (state, portalIDList, direction) =>
+    state.map.get((direction == 'forward')?portalIDList.at(-1):portalIDList[0])?.direction === direction
+
 export const END_INDICATOR_TEXT = { start: 'start of list', end: 'end of list', searching: 'searching…', failed: '' }
 
 // the text an end indicator shows: the host's own where it gives a string for it, '' for none. A failed load has no
