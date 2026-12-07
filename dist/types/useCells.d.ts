@@ -39,7 +39,6 @@ declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, o
     withdrawPlaceholders: () => boolean;
     abortFetches: () => void;
     clearPlaceholders: () => void;
-    isFetchOpenAt: (end: any) => boolean;
     isEndFixed: (end: any) => boolean;
     isCellScrollRestored: () => boolean;
     markQuiet: (direction: any, reason: any) => {

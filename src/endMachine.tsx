@@ -40,6 +40,10 @@
 // activity takes has its clock stopped: the reading that clock was to end in is owed at its end, with the ask the
 // clock carried. A return that was started and is stopped leaves its end owed too. What is owed is taken where the
 // ends are read again ('reread'), and stays owed while scrolling is held, since a held viewport is read by nothing.
+//
+// Rows that take the cell of an end that carries a mark, and rows answered to that end's own ask, leave the leaving
+// owed (leaveOwed). They are told from a fill that is part way through its change to the list, where the viewport is
+// not read: the leaving made when the fill is done reads it, and tells that it has ('left').
 
 export type End = 'head' | 'tail'
 
@@ -73,7 +77,7 @@ export type EndFetch = { placeholders: boolean, out: boolean, waiting: boolean }
 export type EndMachineState = {
     head: EndRegion, tail: EndRegion, activity: EndActivity,
     stretch: { head: EndStretch, tail: EndStretch }, owed: { head: EndOwed, tail: EndOwed },
-    fetch: { head: EndFetch, tail: EndFetch },
+    fetch: { head: EndFetch, tail: EndFetch }, leaveOwed: boolean,
 }
 
 // An event carries what its site has read and the record cannot know: a mark, a reason, whether input is recent,
@@ -84,7 +88,7 @@ export type EndMachineState = {
 // clock running out ('clock', which asks an open end again and decides the return) and the return starting
 // ('return'). The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
 // again, each against its mark: it takes what the ends are owed. 'fetch' carries the one fact of an end's fetch that
-// has changed.
+// has changed. 'left' is the leaving made at a fill's end: it takes what the fill's tells left owed of it.
 export type EndEvent =
     | { type: 'runEnded', end: End, reason: EndReason }
     | { type: 'arrived', end: End, mark: number, enters: boolean, inputRecent: boolean, finger: boolean }
@@ -104,6 +108,7 @@ export type EndEvent =
     | { type: 'measured', end: End, mark: number }
     | { type: 'shifted', delta: number }
     | { type: 'reread' }
+    | { type: 'left' }
 
 const AWAY: EndRegion = { at: 'away' }
 
@@ -117,7 +122,7 @@ const NO_FETCH: EndFetch = { placeholders: false, out: false, waiting: false }
 
 export const END_MACHINE_INITIAL: EndMachineState = {
     head: AWAY, tail: AWAY, activity: IDLE, stretch: { head: STILL, tail: STILL }, owed: NOTHING_OWED,
-    fetch: { head: NO_FETCH, tail: NO_FETCH },
+    fetch: { head: NO_FETCH, tail: NO_FETCH }, leaveOwed: false,
 }
 
 const ownsActivity = (region: EndRegion) => (region.at == 'standing') || (region.at == 'asking')
@@ -156,7 +161,7 @@ const clockStopped = (activity: EndActivity, end: End, stretch: EndMachineState[
 
 export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMachineState => {
 
-    let { head, tail, activity, stretch, owed, fetch } = state
+    let { head, tail, activity, stretch, owed, fetch, leaveOwed } = state
 
     const
         regionAt = (end: End) => (end == 'head') ? head : tail,
@@ -338,6 +343,9 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
             if (region.at != 'asking') break
 
+            // rows answered to the ask of an end, which carried a mark: the leaving at the fill's end is owed as well
+            if (outcome == 'rows') leaveOwed = true
+
             if (outcome == 'rows') setRegion(end, AWAY)
             else setRegion(end, { at: 'standing', mark: region.mark, why: (outcome == 'none') ? 'end' : 'failed' })
 
@@ -352,6 +360,9 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         case 'invalidated': {
 
             const { end } = event, was = fetch[end]
+
+            // rows at an end that carried a mark: what the leaving reads of the viewport is owed to the fill's end
+            if ((event.cause == 'rows') && ownsActivity(regionAt(end))) leaveOwed = true
 
             if (regionAt(end).at != 'away') setRegion(end, AWAY)
 
@@ -370,6 +381,15 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
             setFetch(end, event.placeholders ?? was.placeholders, event.out ?? was.out,
                 event.placeholders ? false : (event.waiting ?? was.waiting))
+
+            break
+
+        }
+
+        // the leaving has been made, at the end of a fill: what the fill's tells left owed of it is taken
+        case 'left': {
+
+            leaveOwed = false
 
             break
 
@@ -465,9 +485,9 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         !((activity.at == 'past') && (activity.end == event.end) && activity.clock)) owe(event.end, event.ask)
 
     if ((head === state.head) && (tail === state.tail) && (activity === state.activity) && (stretch === state.stretch) &&
-        (owed === state.owed) && (fetch === state.fetch)) return state
+        (owed === state.owed) && (fetch === state.fetch) && (leaveOwed === state.leaveOwed)) return state
 
-    return { head, tail, activity, stretch, owed, fetch }
+    return { head, tail, activity, stretch, owed, fetch, leaveOwed }
 
 }
 
@@ -480,24 +500,43 @@ const takesThePlaceOf = (activity: EndActivity, before: EndActivity) =>
         ((activity.at != before.at) && !((before.at == 'past') && (activity.at == 'returning'))) ||
         ((activity.at == 'returning') && (before.at == 'returning') && (activity.way != before.way)))
 
+// The ends a step stands down with no rows arriving there: each end that stood before the step (standing, or being
+// asked again) and does not after it, whatever the event, unless the event is rows arriving at that end. Rows are
+// followed by the fill that brings them, which reads the viewport at its end (leaveOwed). An end stood down any other
+// way (its row taken out of the cradle, its memory cleared, its waiting ask dropped) is followed by nothing: its
+// standing was what kept the cradle from following the viewport there, and where the viewport is past the cradle no
+// observer need report again. The writer hands each such end to the scroller, which has the cradle read
+export const endsStoodDown = (before: EndMachineState, after: EndMachineState, event: EndEvent): End[] => {
+
+    if ((event.type == 'invalidated') && (event.cause == 'rows')) return []
+    if ((event.type == 'answered') && (event.outcome == 'rows')) return []
+
+    return (['head', 'tail'] as End[]).filter((end) => ownsActivity(before[end]) && !ownsActivity(after[end]))
+
+}
+
 // The writer follows the record. Where a step stops naming an activity, and not by the activity's own event, the
 // follower is given what the record stopped naming, in that step, after the record is assigned: the scroller ends the
 // thing itself there, at the one place the record is told. That is where the activity's end no longer owns it (the
 // tie), and where another activity takes its place (taken): the record holds one, so what it names is all there is.
 // An end left because rows took its cell is handed over in the same step, before the follower: a mark the scroller
-// kept there was measured before those rows, and goes at the one place the record is told
+// kept there was measured before those rows, and goes at the one place the record is told. An end stood down with no
+// rows arriving is handed over first of all (endsStoodDown)
 export const createEndMachine = () => {
 
     let state = END_MACHINE_INITIAL
     let follower: ((ended: EndActivity, taken: boolean) => void) | null = null
     let rowsFollower: ((end: End) => void) | null = null
+    let standDownFollower: ((end: End) => void) | null = null
 
     return {
         tell: (event: EndEvent) => {
 
-            const { activity } = state
+            const before = state, { activity } = state
 
             state = stepEndMachine(state, event)
+
+            if (standDownFollower) endsStoodDown(before, state, event).forEach(standDownFollower)
 
             if (rowsFollower && (event.type == 'invalidated') && (event.cause == 'rows')) rowsFollower(event.end)
 
@@ -508,9 +547,10 @@ export const createEndMachine = () => {
 
         },
         read: () => state,
-        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void) => {
+        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void) => {
             follower = fn
             rowsFollower = rows
+            standDownFollower = stoodDown
         },
     }
 
@@ -572,6 +612,9 @@ export const isReadingOwed = (state: EndMachineState) => (state.owed.head != 'no
 
 // the reading owed at an end carries an ask: the ask of the clock that was stopped or refused there
 export const isAskOwed = (state: EndMachineState, end: End) => state.owed[end] == 'ask'
+
+// rows have taken the cell of an end that carried a mark, and the leaving that reads the viewport is still to be made
+export const isLeaveOwed = (state: EndMachineState) => state.leaveOwed
 
 // a fetch is open at an end: rows may yet come there, or an answer that says none will
 export const isFetchOpen = (state: EndMachineState, end: End) => {

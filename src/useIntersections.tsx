@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen } from './endMachine'
+import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen, isLeaveOwed } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -217,7 +217,7 @@ const useIntersections = ({
                 : (spanFromViewportStart(headblockRef.current).start >= tail.viewportSpan) ? 'head'
                 : null
 
-        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
+        if (outrunEnd && !endStands(outrunEnd) && !endHoldsMark(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
 
             assertIntersectionsDisconnect()
 
@@ -316,8 +316,9 @@ const useIntersections = ({
         // the scroll outran it again while the last fill was open, and the task queues behind that fill
         // Past an end the host has answered empty at there is no cradle to bring: the content ends where it ends, and
         // the end state brings the viewport back to its mark (bringBackToEndMark). The re-ask's open fetch is the
-        // state's own, not a bet that rows are coming, so the end stands through it
-        if (outrunEnd && !endStands(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
+        // state's own, not a bet that rows are coming, so the end stands through it. Nor is there one to bring past
+        // an end whose mark is still held (endHoldsMark)
+        if (outrunEnd && !endStands(outrunEnd) && !endHoldsMark(outrunEnd) && (!isCradleShortAt(outrunEnd) || isFetchOpen(readEnd(), outrunEnd))) {
 
             assertIntersectionsDisconnect()
 
@@ -776,7 +777,6 @@ const useIntersections = ({
         touches:new Set(),
         touchAt:null,
         restOwed:false,
-        leaveOwed:false,
         inputAt:-Infinity,
     })
 
@@ -799,25 +799,52 @@ const useIntersections = ({
 
     }
 
-    // inside the end state: the end is standing, as the declared end state has it (endMachine). The marks are read
-    // first, for the position mark that read drops
-    const insideEndState = (end) => {
+    // the mark's drop, made where an end is read: a mark nothing holds goes there (bothMarksStandAt drops it as it
+    // reads the marks), so the read of an end that comes first decides where the drop falls
+    const dropUnheldMark = (end) => {
 
         bothMarksStandAt(end)
+
+    }
+
+    // inside the end state: the end is standing, as the declared end state has it (endMachine). The mark's drop is
+    // made first
+    const insideEndState = (end) => {
+
+        dropUnheldMark(end)
 
         return isEndStanding(readEnd(), end)
 
     }
 
-    // the end stands inside the state and through its re-ask: bothMarksStandAt drops the mark when the memory is gone
-    // for any other reason, so a mark still held after it is read is the state's or its re-ask's. It is read from the
-    // marks, not from the declared end state, which has no cell for a fetch open at an end
-    const endStands = (end) => bothMarksStandAt(end) || (endStateRef.current[end].markFromAxis !== null)
-
     // the declared end state has the end: it is standing there, or being asked again. Nothing is begun at an end the
     // record has left (no clock armed, no return started), though a fetch open there still keeps its mark: what was
     // begun would be ended with nothing to end it by
     const endOwnsActivity = (end) => isEndStanding(readEnd(), end) || isEndAsking(readEnd(), end)
+
+    // the end stands, inside the state and through its re-ask, as the declared end state has it. The mark's drop is
+    // made first. An end that state has left does not stand, though a fetch open there still keeps its mark
+    const endStands = (end) => {
+
+        dropUnheldMark(end)
+
+        return endOwnsActivity(end)
+
+    }
+
+    // a mark is held at the end, read when the drop has been made. The declared end state holds it where the end
+    // stands, and a fetch open there holds it at an end that state has left: a fill the host calls for leaves the
+    // state at an end it asks again, and the answer is taken on the mark kept (rows leave the end, an empty answer
+    // stands it up again there). The cradle is not brought past such an end, and its mark follows a re-banding.
+    // The declared end state has no state of its own for a mark held through a fetch: this stands in for one, read
+    // from the mark's store, until it has
+    const endHoldsMark = (end) => {
+
+        dropUnheldMark(end)
+
+        return endStateRef.current[end].markFromAxis !== null
+
+    }
 
     // a slide of the axis is bringing the end's content back to its mark, as the declared end state has it
     const endSlidesBack = (end) => isEndSliding(readEnd(), end)
@@ -969,6 +996,18 @@ const useIntersections = ({
 
     }
 
+    // a re-banding moves the rows' edges under every mark that is held, so each is measured again from nothing,
+    // whatever holds it: the declared end state, or a fetch open at an end that state has left, whose empty answer
+    // arrives on the mark kept there. The mark's drop is made first: a mark nothing holds is not measured
+    const remeasureHeldMark = (end) => {
+
+        if (!endHoldsMark(end)) return
+
+        endStateRef.current[end].markFromAxis = null
+        measureEndMark(end)
+
+    }
+
     // a shift moves the axis under the content by the moved band's dimension, and each mark stays with the content:
     // the tail's is that much nearer the axis, the head's that much further. An indicator that is shown stands on
     // its mark from the axis, so it is told the mark again
@@ -1008,7 +1047,8 @@ const useIntersections = ({
     // from a fill that is part way through its change to the list or from the leaving below. A mark kept there was
     // measured before those rows, whatever kept it (a fetch open at that end keeps one through any other leaving,
     // bothMarksStandAt), so it goes here with its timer, and the end stands on nothing until it is entered again.
-    // The viewport is not read here: what the leaving reads of it is left owed to the fill's end (leaveEndState)
+    // The viewport is not read here: the record leaves what the leaving reads of it owed to the fill's end
+    // (leaveEndState)
     const dropEndMark = (end) => {
 
         const state = endStateRef.current[end]
@@ -1018,8 +1058,6 @@ const useIntersections = ({
         clearTimeout(state.gestureTimeoutID)
         state.gestureTimeoutID = null
         state.markFromAxis = null
-
-        endStateRef.current.leaveOwed = true
 
     }
 
@@ -1033,9 +1071,9 @@ const useIntersections = ({
         // placed there end its memory as they end a standing one's. The mark goes in the tell (dropEndMark)
         tellEnd({type: 'invalidated', end, cause: 'rows'})
 
-        if (!endStateRef.current.leaveOwed) return
+        if (!isLeaveOwed(readEnd())) return
 
-        endStateRef.current.leaveOwed = false
+        tellEnd({type: 'left'})
 
         yieldBringBack()
 
@@ -1185,7 +1223,7 @@ const useIntersections = ({
 
         const state = endStateRef.current[end]
 
-        if (isScrollingHeld() || !(ask ? insideEndState(end) : (endStands(end) && endOwnsActivity(end)))) return
+        if (isScrollingHeld() || !(ask ? insideEndState(end) : endStands(end))) return
 
         if (ask && isGliding(readEnd())) return
 
@@ -1261,25 +1299,22 @@ const useIntersections = ({
     // The rest after a resize of the viewport, read as the resize's own task ends, once its layout and its fill are
     // done. A resize holds the cell at the axis where it is, so an end that stands can be left with the viewport past
     // its mark, and no scroll says so. After a re-band (the cells per band changed) the rows at each end are other
-    // rows: each standing end's mark is entered again from its rows' edge, never carried across; the head first, as
-    // the tail's floor reads it. A viewport past a mark then comes back by the return a gesture's end takes; one short
-    // of its mark stays where the resize left it. The elastic's numbers are read where the resize left the viewport,
-    // before either: the scroll that follows is measured from there, and one from short of the mark arrives at it
+    // rows: each mark that is held is entered again from its rows' edge, never carried across (remeasureHeldMark); the
+    // head first, as the tail's floor reads it. Each standing end is then read. A viewport past a mark comes back by
+    // the return a gesture's end takes; one short of its mark stays where the resize left it. The elastic's numbers
+    // are read where the resize left the viewport, before either: the scroll that follows is measured from there, and
+    // one from short of the mark arrives at it
     const readEndsAfterResize = (rebanded) => {
 
         if (!viewportRef.current) return
 
         for (const end of ['head', 'tail']) {
 
+            if (rebanded) remeasureHeldMark(end)
+
             if (!endStands(end)) continue
 
-            if (rebanded) {
-
-                endStateRef.current[end].markFromAxis = null
-                measureEndMark(end)
-                tellEnd({type: 'resized', end, mark: endStateRef.current[end].markFromAxis})
-
-            }
+            if (rebanded) tellEnd({type: 'resized', end, mark: endStateRef.current[end].markFromAxis})
 
             readEndElastic(end)
 
@@ -1786,7 +1821,7 @@ const useIntersections = ({
 
         if (!viewportRef.current) return
 
-        if (!endStands(end) || !endOwnsActivity(end) || endStateRef.current.touches.size) {
+        if (!endStands(end) || endStateRef.current.touches.size) {
             if (isIdle(readEnd())) rereadEndsIfOwed()
             return
         }
@@ -1962,7 +1997,12 @@ const useIntersections = ({
 
     }
 
-    followEnd(stopEndedActivity, dropEndMark)
+    // An end has been stood down with no rows arriving there (endsStoodDown): the observers are asked to report the
+    // layout as it stands, and the evaluation reads the cradle against the viewport as on any report. A viewport the
+    // end's standing held past the cradle is followed from there, in the sequence of the report and not by a wait
+    const readCradleAfterStandDown = () => requestIntersectionsReport()
+
+    followEnd(stopEndedActivity, dropEndMark, readCradleAfterStandDown)
 
     // A wheel along the list's axis is input; one across it, or a pinch, does not scroll this list. A wheel measured
     // in pixels is offered to the take, whichever way it goes: one across the list is still the scroller's while a

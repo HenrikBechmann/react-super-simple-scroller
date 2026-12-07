@@ -18,6 +18,7 @@ export declare const createPlaceholderState: () => {
         backward: any;
     };
 };
+export declare const placeholdersStandAt: (state: any, portalIDList: any, direction: any) => boolean;
 export declare const END_INDICATOR_TEXT: {
     start: string;
     end: string;

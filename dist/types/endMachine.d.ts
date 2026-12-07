@@ -35,6 +35,11 @@ export type EndStretch = {
     short: boolean;
 };
 export type EndOwed = 'none' | 'reading' | 'ask';
+export type EndFetch = {
+    placeholders: boolean;
+    out: boolean;
+    waiting: boolean;
+};
 export type EndMachineState = {
     head: EndRegion;
     tail: EndRegion;
@@ -47,6 +52,11 @@ export type EndMachineState = {
         head: EndOwed;
         tail: EndOwed;
     };
+    fetch: {
+        head: EndFetch;
+        tail: EndFetch;
+    };
+    leaveOwed: boolean;
 };
 export type EndEvent = {
     type: 'runEnded';
@@ -106,6 +116,12 @@ export type EndEvent = {
     end: End;
     cause?: 'rows';
 } | {
+    type: 'fetch';
+    end: End;
+    placeholders?: boolean;
+    out?: boolean;
+    waiting?: boolean;
+} | {
     type: 'returned';
     way: 'glide' | 'slide';
 } | {
@@ -123,13 +139,16 @@ export type EndEvent = {
     delta: number;
 } | {
     type: 'reread';
+} | {
+    type: 'left';
 };
 export declare const END_MACHINE_INITIAL: EndMachineState;
 export declare const stepEndMachine: (state: EndMachineState, event: EndEvent) => EndMachineState;
+export declare const endsStoodDown: (before: EndMachineState, after: EndMachineState, event: EndEvent) => End[];
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;
-    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void) => void;
+    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void) => void;
 };
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
@@ -145,3 +164,5 @@ export declare const isEndClockRunning: (state: EndMachineState, end: End) => bo
 export declare const isIdle: (state: EndMachineState) => boolean;
 export declare const isReadingOwed: (state: EndMachineState) => boolean;
 export declare const isAskOwed: (state: EndMachineState, end: End) => boolean;
+export declare const isLeaveOwed: (state: EndMachineState) => boolean;
+export declare const isFetchOpen: (state: EndMachineState, end: End) => boolean;
