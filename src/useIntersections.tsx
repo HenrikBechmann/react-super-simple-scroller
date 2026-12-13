@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen, isLeaveOwed } from './endMachine'
+import { isEndStanding, isEndAsking, endAskedBy, endMarkAt, isEndHeld, isGliding, glideTarget, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen, isLeaveOwed } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -82,6 +82,7 @@ const useIntersections = ({
     isQuietAt,
     quietMarkStandsAt,
     quietReasonAt,
+    refetchQuietMarks,
     clearQuietAt,
     isEndAskAt,
     onRunEndedRef,
@@ -787,14 +788,15 @@ const useIntersections = ({
 
     // the position mark is dropped when the end memory is found gone, unless a re-ask is out: the re-ask cleared the
     // memory itself (reaskOpen while the adjustment has the ask, the open fetch after), and an empty answer stands the
-    // state up again on the mark it kept
+    // state up again on the mark it kept. The host's own call of the fill clears the memory too, and the end it asks
+    // keeps its mark for as long as the declared end state has it asked
     const bothMarksStandAt = (end) => {
 
         const state = endStateRef.current[end]
 
         if (quietMarkStandsAt(directionAt(end))) return state.markFromAxis !== null
 
-        if (!state.reaskOpen && !isFetchOpen(readEnd(), end)) state.markFromAxis = null
+        if ((endAskedBy(readEnd(), end) != 'host') && !state.reaskOpen && !isFetchOpen(readEnd(), end)) state.markFromAxis = null
 
         return false
 
@@ -837,9 +839,9 @@ const useIntersections = ({
     }
 
     // a mark is held at the end, read when the drop has been made. The declared end state holds it where the end
-    // stands, and a fetch open there holds it at an end that state has left: a fill the host calls for leaves the
-    // state at an end it asks again, and the answer is taken on the mark kept (rows leave the end, an empty answer
-    // stands it up again there). The cradle is not brought past such an end, and its mark follows a re-banding.
+    // stands or is asked, and a fetch open there holds it at an end that state has left: rows taken out at an end
+    // that is asked leave the state there, and the answer is taken on the mark kept (rows leave the end, an empty
+    // answer stands it up again there). The cradle is not brought past such an end, and its mark follows a re-banding.
     // The declared end state has no state of its own for a mark held through a fetch: this stands in for one, read
     // from the mark's store, until it has
     const endHoldsMark = (end) => {
@@ -1817,6 +1819,8 @@ const useIntersections = ({
     // up again on the mark it kept, and a viewport the answer finds past it is returned by a reading that does not ask
     // again. This is the timer's end: a gesture's sends its ask, and any other takes the reading again. An end the
     // host has fixed (operations.fixedEnds) is not asked: its gesture is brought back by the reading that asks nothing.
+    // So is the gesture at an end that came to be asked under its clock (the host called its fill): the ask there is
+    // out already, and the viewport is not left past the mark for as long as the host takes to answer.
     // The timer's turn follows no input, so no input's end will read after it: where it leaves the record idle, a
     // reading left owed is taken here
     const bringBackToEndMark = (end, ask) => {
@@ -1827,6 +1831,7 @@ const useIntersections = ({
 
         if (!ask || isEndFixed(end)) readViewportAtEnd(end, false, false, true)
         else if (insideEndState(end)) reaskEnd(end)
+        else if (isEndAsking(readEnd(), end)) readViewportAtEnd(end, false, false, true)
         else tellEnd({type: 'gestureEnded', end, part: 'clock', ask: false, finger: endStateRef.current.touches.size > 0})
 
         if (isIdle(readEnd())) rereadEndsIfOwed()
@@ -2029,9 +2034,10 @@ const useIntersections = ({
 
     }
 
-    // An end has been stood down with no rows arriving there (endsStoodDown): the observers are asked to report the
-    // layout as it stands, and the evaluation reads the cradle against the viewport as on any report. A viewport the
-    // end's standing held past the cradle is followed from there, in the sequence of the report and not by a wait
+    // An end has been stood down with no rows arriving there, or by rows that answered the host's own fill
+    // (endsStoodDown): the observers are asked to report the layout as it stands, and the evaluation reads the cradle
+    // against the viewport as on any report. A viewport the end's standing held past the cradle is followed from
+    // there, in the sequence of the report and not by a wait
     const readCradleAfterStandDown = () => requestIntersectionsReport()
 
     followEnd(stopEndedActivity, dropEndMark, readCradleAfterStandDown)
@@ -2225,6 +2231,49 @@ const useIntersections = ({
         } finally {
 
             if (reask) endStateRef.current[end].reaskOpen = false
+
+            readEndIndicators()
+
+        }
+
+    }
+
+    // The host's own call of its fill (fetchCradleCells). Each end is asked again: the fill's memory of both is
+    // cleared and the declared end state is told the call, which keeps an end that stands on its mark, asked as the
+    // host's. What is returned closes the call, when its task has ended: an end the host's ask has nothing out at
+    // has no answer to come, so it would be left asked with nothing to end the ask. With placeholders off the fill
+    // was answered inline and no answer is told: rows it brought leave the end. With no rows, or nothing asked (no
+    // room for an ask, an empty cradle), the end stands as it stood, and the fill's memory of it stands again
+    const refetchEnds = () => {
+
+        const
+            cellsAt = (end) => (end == 'tail') ? cradleActualRef.current.forwardCells : cradleActualRef.current.backwardCells,
+            cellsBefore = {head:cellsAt('head'), tail:cellsAt('tail')},
+            close = (end) => {
+
+                if ((endAskedBy(readEnd(), end) != 'host') || isFetchOpen(readEnd(), end)) return
+
+                if (cellsAt(end) > cellsBefore[end]) {
+
+                    leaveEndState(end)
+                    return
+
+                }
+
+                tellEnd({type: 'refetched', end, part: 'unasked'})
+
+                markQuiet(directionAt(end), quietReasonAt(directionAt(end)))
+
+            }
+
+        refetchQuietMarks()
+
+        readEndIndicators()
+
+        return () => {
+
+            close('head')
+            close('tail')
 
             readEndIndicators()
 
@@ -2447,7 +2496,7 @@ const useIntersections = ({
 
     return {
         evaluateIntersections, followViewport, bringOutrunCradle, onEndScroll, onEndScrollingModeEnd, onEndWheel, onEndTouchStart,
-        onEndTouchMove, isBringingBack, endStateReport, readEndsAfterResize,
+        onEndTouchMove, isBringingBack, endStateReport, readEndsAfterResize, refetchEnds,
     }
 
 }

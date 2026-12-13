@@ -12,6 +12,12 @@ export type EndRegion = {
 } | {
     at: 'asking';
     mark: number;
+    by: 'gesture';
+} | {
+    at: 'asking';
+    mark: number;
+    by: 'host';
+    why: EndReason;
 };
 export type EndActivity = {
     at: 'idle';
@@ -114,7 +120,11 @@ export type EndEvent = {
 } | {
     type: 'invalidated';
     end: End;
-    cause?: 'rows';
+    cause?: 'rows' | 'placeholders';
+} | {
+    type: 'refetched';
+    end: End;
+    part: 'called' | 'unasked';
 } | {
     type: 'fetch';
     end: End;
@@ -157,6 +167,7 @@ export declare const createEndMachine: () => {
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndAsking: (state: EndMachineState, end: End) => boolean;
+export declare const endAskedBy: (state: EndMachineState, end: End) => "gesture" | "host" | null;
 export declare const endReasonAt: (state: EndMachineState, end: End) => EndReason | null;
 export declare const endMarkAt: (state: EndMachineState, end: End) => number | null;
 export declare const endStretchAt: (state: EndMachineState, end: End) => EndStretch;

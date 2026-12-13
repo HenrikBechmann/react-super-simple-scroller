@@ -5,10 +5,11 @@
 //
 // Each end of the data is in one of four states (EndRegion): 'away' (nothing is known of the data's end there),
 // 'known' (the host answered empty there, or failed to answer, and the viewport has not reached it), 'standing' (the
-// viewport has reached the known end, and the list is stabilized on a mark there) and 'asking' (a gesture past the
-// mark has asked the host again). The viewport does at most one thing at an end (EndActivity): 'past' (it stands past
-// the mark, with the gesture's clock running or an elastic stretch out), 'returning' (it is being brought back to the
-// mark, by a glide of the scroll position or a slide of the axis) or 'held' (scrolling is held there).
+// viewport has reached the known end, and the list is stabilized on a mark there) and 'asking' (the host is asked
+// there again, on the mark: by a gesture past it, or by the host's own call of its fill). The viewport does at most one
+// thing at an end (EndActivity): 'past' (it stands past the mark, with the gesture's clock running or an elastic
+// stretch out), 'returning' (it is being brought back to the mark, by a glide of the scroll position or a slide of the
+// axis) or 'held' (scrolling is held there).
 //
 // The tie between the two: an activity belongs to an end that is standing or asking; a hold and a slide need it
 // standing; an end that leaves standing or asking ends the activity it owns.
@@ -53,7 +54,8 @@ export type EndRegion =
     | { at: 'away' }
     | { at: 'known', why: EndReason }
     | { at: 'standing', mark: number, why: EndReason }
-    | { at: 'asking', mark: number }
+    | { at: 'asking', mark: number, by: 'gesture' }
+    | { at: 'asking', mark: number, by: 'host', why: EndReason }
 
 export type EndActivity =
     | { at: 'idle' }
@@ -89,6 +91,8 @@ export type EndMachineState = {
 // ('return'). The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
 // again, each against its mark: it takes what the ends are owed. 'fetch' carries the one fact of an end's fetch that
 // has changed. 'left' is the leaving made at a fill's end: it takes what the fill's tells left owed of it.
+// 'refetched' is the host's own call of its fill, told in parts as well: the call ('called'), and the call's task
+// ending with nothing asked at an end it asks ('unasked').
 export type EndEvent =
     | { type: 'runEnded', end: End, reason: EndReason }
     | { type: 'arrived', end: End, mark: number, enters: boolean, inputRecent: boolean, finger: boolean }
@@ -100,7 +104,8 @@ export type EndEvent =
     | { type: 'gestureEnded', end: End, part: 'clock', ask: boolean, finger: boolean }
     | { type: 'gestureEnded', end: End, part: 'return', way: 'glide' | 'slide', target: number }
     | { type: 'answered', end: End, outcome: 'rows' | 'none' | 'failed' }
-    | { type: 'invalidated', end: End, cause?: 'rows' }
+    | { type: 'invalidated', end: End, cause?: 'rows' | 'placeholders' }
+    | { type: 'refetched', end: End, part: 'called' | 'unasked' }
     | { type: 'fetch', end: End, placeholders?: boolean, out?: boolean, waiting?: boolean }
     | { type: 'returned', way: 'glide' | 'slide' }
     | { type: 'holdReleased' }
@@ -313,7 +318,7 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
                 // ends a return that was decided and has not started
                 const asks = event.ask && (region.at == 'standing')
 
-                if (asks) setRegion(end, { at: 'asking', mark: (region as any).mark })
+                if (asks) setRegion(end, { at: 'asking', mark: (region as any).mark, by: 'gesture' })
 
                 if (asks && !event.finger && (activity.at != 'held')) {
                     if ((activity.at != 'returning') || (activity.end != end)) activity = { at: 'returning', end, way: 'glide', target: null }
@@ -357,17 +362,45 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         // what was known of this end no longer holds: its row has changed, the host has reset or re-fetched, rows
         // have come there, or its ask could not be made. The record steps the same for each; rows are named as the
         // cause for the writer, which hands that end to the scroller (createEndMachine). The end's own ask was made
-        // on what was known there, and waits no longer: it is answered or dropped, or the row it was made on has gone
+        // on what was known there, and waits no longer: it is answered or dropped, or the row it was made on has gone.
+        // Placeholders taken out at an end ('placeholders') leave an end the host's fill asks as it is: they stood
+        // for that ask, and what moves the end is the answer, told after them
         case 'invalidated': {
 
-            const { end } = event, was = fetch[end]
-
-            // rows at an end that carried a mark: what the leaving reads of the viewport is owed to the fill's end
-            if ((event.cause == 'rows') && ownsActivity(regionAt(end))) leaveOwed = true
-
-            if (regionAt(end).at != 'away') setRegion(end, AWAY)
+            const { end } = event, was = fetch[end], region = regionAt(end)
 
             setFetch(end, was.placeholders, was.out, false)
+
+            if ((event.cause == 'placeholders') && (region.at == 'asking') && (region.by == 'host')) break
+
+            // rows at an end that carried a mark: what the leaving reads of the viewport is owed to the fill's end
+            if ((event.cause == 'rows') && ownsActivity(region)) leaveOwed = true
+
+            if (region.at != 'away') setRegion(end, AWAY)
+
+            break
+
+        }
+
+        // the host has called its fill ('called'): each end is asked again. An end that stands is asked on its mark,
+        // as the host's, and keeps its reason; an end that is asked already stays as it is, whoever asks; what was
+        // only known of an end no longer holds. The end never leaves: the fill's answer stands it again, or rows
+        // take it. The call's task has ended with nothing asked at an end the host asks ('unasked'): no answer is
+        // to come there, and the end stands as it stood
+        case 'refetched': {
+
+            const { end } = event, region = regionAt(end)
+
+            if (event.part == 'unasked') {
+
+                if ((region.at == 'asking') && (region.by == 'host')) setRegion(end, { at: 'standing', mark: region.mark, why: region.why })
+
+                break
+
+            }
+
+            if (region.at == 'standing') setRegion(end, { at: 'asking', mark: region.mark, by: 'host', why: region.why })
+            else if (region.at == 'known') setRegion(end, AWAY)
 
             break
 
@@ -518,10 +551,14 @@ const takesThePlaceOf = (activity: EndActivity, before: EndActivity) =>
 // followed by the fill that brings them, which reads the viewport at its end (leaveOwed). An end stood down any other
 // way (its row taken out of the cradle, its memory cleared, its waiting ask dropped) is followed by nothing: its
 // standing was what kept the cradle from following the viewport there, and where the viewport is past the cradle no
-// observer need report again. The writer hands each such end to the scroller, which has the cradle read
+// observer need report again. The writer hands each such end to the scroller, which has the cradle read. Rows that
+// take an end the host's own fill asked are handed over as well: nothing brought the viewport back for that ask, as
+// the end's own ask does, and the rows stand where placeholders stood for it, which moves no observer
 export const endsStoodDown = (before: EndMachineState, after: EndMachineState, event: EndEvent): End[] => {
 
-    if ((event.type == 'invalidated') && (event.cause == 'rows')) return []
+    const askedByHost = (region: EndRegion) => (region.at == 'asking') && (region.by == 'host')
+
+    if ((event.type == 'invalidated') && (event.cause == 'rows') && !askedByHost(before[event.end])) return []
     if ((event.type == 'answered') && (event.outcome == 'rows')) return []
 
     return (['head', 'tail'] as End[]).filter((end) => ownsActivity(before[end]) && !ownsActivity(after[end]))
@@ -577,6 +614,15 @@ export const isEndKnown = (state: EndMachineState, end: End) => (state[end].at =
 export const isEndStanding = (state: EndMachineState, end: End) => state[end].at == 'standing'
 
 export const isEndAsking = (state: EndMachineState, end: End) => state[end].at == 'asking'
+
+// whose ask an end that is asked again carries: a gesture's, past the mark, or the host's own fill's
+export const endAskedBy = (state: EndMachineState, end: End): 'gesture' | 'host' | null => {
+
+    const region = state[end]
+
+    return (region.at == 'asking') ? region.by : null
+
+}
 
 export const endReasonAt = (state: EndMachineState, end: End): EndReason | null => {
 

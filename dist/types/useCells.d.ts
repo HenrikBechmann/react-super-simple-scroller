@@ -50,7 +50,7 @@ declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, o
     isQuietAt: (direction: any) => boolean;
     quietMarkStandsAt: (direction: any) => boolean;
     quietReasonAt: (direction: any) => import("./endMachine").EndReason;
-    clearQuietMarks: () => void;
+    refetchQuietMarks: () => void;
     clearQuietAt: (end: any) => void;
     isEndAskAt: (direction: any) => boolean;
     endIndicatorComponentType: () => any;

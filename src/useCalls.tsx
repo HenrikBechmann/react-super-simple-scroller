@@ -71,7 +71,7 @@ const useCalls = ({
     placeholdersRef,
     withdrawPlaceholders,
     openingStands,
-    clearQuietMarks,
+    refetchEnds,
     placeholderReport,
     endStateReport,
 
@@ -818,7 +818,10 @@ const useCalls = ({
             if (openingStands()) return true
 
             // the measure disconnects the observers when it brings the cradle, so it stands under the reconnect's
-            // request with everything after it, the early return included
+            // request with everything after it, the early return included. The call's close stands there too: an end
+            // the call asked and nothing was asked at is not left asked
+            let closeRefetch = null
+
             try {
 
                 // the viewport is measured against the ends as they stand, before their memories are cleared: an end
@@ -826,7 +829,7 @@ const useCalls = ({
                 bringOutrunCradle()
 
                 // an explicit fill asks again at an end the host answered empty at; what stands and what is pending are kept
-                clearQuietMarks()
+                closeRefetch = refetchEnds()
 
                 if (!cellPortalListRef.current.length) {
 
@@ -842,6 +845,8 @@ const useCalls = ({
                 await fillCradle()
 
             } finally {
+
+                closeRefetch?.()
 
                 requestIntersectionsConnect()
 

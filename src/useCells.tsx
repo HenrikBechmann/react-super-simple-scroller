@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 
 import { createBand, createContainer, setPlaceholderSpread, clearPlaceholderSpread, removeEmptyBands, isValidID, reportError, reportFailed, reportWarning, errorMessage } from './utilities'
 import { DefaultPlaceholder, DefaultEndIndicator, placeholderID, placeholdersStandAt } from './placeholders'
-import { isEndKnown, isEndAsking, endReasonAt } from './endMachine'
+import { isEndKnown, endAskedBy, endReasonAt } from './endMachine'
 
 // Two ways to grow the cradle, chosen by operations.placeholderCap.
 //
@@ -528,7 +528,8 @@ const useCells = ({
     }
 
     // the mark stands until the end state asks its end again (clearQuietAt), a structural call or a reset
-    // (clearQuietMarks), a new cradle, or a change of the cell at that end; it is cleared when read otherwise
+    // (clearQuietMarks), the host's own call of the fill (refetchQuietMarks), a new cradle, or a change of the cell
+    // at that end; it is cleared when read otherwise
     const quietMarkStandsAt = (direction) => {
 
         const
@@ -574,6 +575,30 @@ const useCells = ({
         tellEnd({type: 'invalidated', end: 'tail'})
     }
 
+    // The host's own call of the fill asks at each end again, so the fill's memory of both ends goes, as it does for
+    // a structural call. The declared end state is told the call, and not that the ends no longer hold: an end that
+    // stands is asked on its mark and never leaves (endMachine, 'refetched'). An ask the end state has waiting or
+    // out is a gesture's, and stays; any other record of an ask at an end goes, and is told as waiting no longer
+    const refetchQuietMarks = () => {
+
+        const state = placeholderState()
+
+        for (const direction of ['forward', 'backward']) {
+
+            state.quiet[direction] = null
+
+            if (isEndAskAt(direction)) continue
+
+            state.endAsk[direction] = null
+            tellAskWaiting(direction, false)
+
+        }
+
+        tellEnd({type: 'refetched', end: 'head', part: 'called'})
+        tellEnd({type: 'refetched', end: 'tail', part: 'called'})
+
+    }
+
     // a gesture past an end's mark asks there again (the end state's re-ask). With placeholders on, that ask stands
     // none at its end: the record says so to the fill and to the answer (isEndAskAt)
     const clearQuietAt = (end) => {
@@ -611,13 +636,14 @@ const useCells = ({
 
     }
 
-    // the end is being asked again with placeholders on, as the declared end state has it (endMachine). The ask's
-    // record is read first, for the clearing that read makes
+    // the end state is asking the end again with placeholders on, as the declared end state has it (endMachine): the
+    // ask a gesture made. An end the host's own call of the fill asks is asked as the fill asks anywhere, with
+    // placeholders standing for the rows. The ask's record is read first, for the clearing that read makes
     const isEndAskAt = (direction) => {
 
         endAskStandsAt(direction)
 
-        return (placeholderCap() > 0) && isEndAsking(readEnd(), (direction == 'forward')?'tail':'head')
+        return (placeholderCap() > 0) && (endAskedBy(readEnd(), (direction == 'forward')?'tail':'head') == 'gesture')
 
     }
 
@@ -1319,12 +1345,12 @@ const useCells = ({
         })
 
         // a cell taken out at an end takes the ground of that end's memory, as a row that takes the cell does. No
-        // row has come there, so no cause is named: a mark a fetch open at that end keeps is the one its answer of
-        // no rows stands the state on again
+        // row has come there, and the cause named is the placeholders: an end the host's own fill asks is asked
+        // still, on its mark, and the answer that took them out stands it again or the rows take it
         tellStandingAt('backward')
         tellStandingAt('forward')
-        if (endID('backward') !== headID) tellEnd({type: 'invalidated', end: 'head'})
-        if (endID('forward') !== tailID) tellEnd({type: 'invalidated', end: 'tail'})
+        if (endID('backward') !== headID) tellEnd({type: 'invalidated', end: 'head', cause: 'placeholders'})
+        if (endID('forward') !== tailID) tellEnd({type: 'invalidated', end: 'tail', cause: 'placeholders'})
 
         cradleActual.totalCells = cradleActual.backwardCells + cradleActual.forwardCells
 
@@ -1634,7 +1660,7 @@ const useCells = ({
         isQuietAt,
         quietMarkStandsAt,
         quietReasonAt,
-        clearQuietMarks,
+        refetchQuietMarks,
         clearQuietAt,
         isEndAskAt,
         endIndicatorComponentType,

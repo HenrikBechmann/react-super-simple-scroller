@@ -613,7 +613,7 @@ const Viewport = (props) =>{
     // ===================[ breakout code to use* modules ]======================
 
     const 
-        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, clearQuietMarks, clearQuietAt, isEndAskAt, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
+        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, isEndAskAt, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
 
             scrollerName,
 
@@ -684,7 +684,7 @@ const Viewport = (props) =>{
 
         {
             evaluateIntersections, followViewport, bringOutrunCradle, onEndScroll, onEndScrollingModeEnd, onEndWheel,
-            onEndTouchStart, onEndTouchMove, isBringingBack, endStateReport, readEndsAfterResize,
+            onEndTouchStart, onEndTouchMove, isBringingBack, endStateReport, readEndsAfterResize, refetchEnds,
         } = useIntersections({
 
             scrollerName,
@@ -740,6 +740,7 @@ const Viewport = (props) =>{
             isQuietAt,
             quietMarkStandsAt,
             quietReasonAt,
+            refetchQuietMarks,
             clearQuietAt,
             isEndAskAt,
             onRunEndedRef,
@@ -865,7 +866,7 @@ const Viewport = (props) =>{
             placeholdersRef,
             withdrawPlaceholders,
             openingStands,
-            clearQuietMarks,
+            refetchEnds,
             placeholderReport,
             endStateReport,
         })
