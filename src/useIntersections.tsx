@@ -86,6 +86,7 @@ const useIntersections = ({
     isEndAskAt,
     onRunEndedRef,
     bringOutrunCradleRef,
+    carryEndMarksRef,
     setEndIndicators,
 
 }) => {
@@ -898,7 +899,8 @@ const useIntersections = ({
 
     // An end's rows' edge, from the axis outward. Placeholders standing past the rows there (an ask the end state did
     // not make: the fill that follows a structural call) are not counted, from their first whole band out: a band that
-    // rows and placeholders share is the rows' band
+    // rows and placeholders share is the rows' band. A block that holds no cell has no edge to measure: what its
+    // lead band stands on with nothing in it is not a row's
     const rowsEdgeAt = (end) => {
 
         const
@@ -909,6 +911,7 @@ const useIntersections = ({
             bands = isTail ? [...tailBandListRef.current].reverse() : headBandListRef.current
 
         if (!isTail && !cradleActualRef.current.backwardCells) return 0
+        if (isTail && !cradleActualRef.current.forwardCells) return 0
 
         let standing = 0
 
@@ -1022,6 +1025,29 @@ const useIntersections = ({
         if ((head.shown !== null) || (tail.shown !== null)) readEndIndicators()
 
     }
+
+    // Placeholder cells taken out from between an end's rows and the axis bring those rows nearer the axis by what
+    // was taken, and a mark kept at that end goes with them, as it goes with the axis under a shift. The rows' edge
+    // is read here before the cells go, at each end that keeps a mark, and what is handed back reads it again once
+    // they have gone and tells how far it moved. The viewport is not read against the mark here: the fill is part
+    // way through its change to the list
+    const carryEndMarks = () => {
+
+        const kept = ['head', 'tail']
+            .filter((end) => endStateRef.current[end].markFromAxis !== null)
+            .map((end) => ({end, edge: rowsEdgeAt(end)}))
+
+        return () => kept.forEach(({end, edge}) => {
+
+            const by = rowsEdgeAt(end) - edge
+
+            endStateRef.current[end].markFromAxis += by
+            tellEnd({type: 'carried', end, by})
+
+        })
+
+    }
+    carryEndMarksRef.current = carryEndMarks
 
     // the entry's snap: the viewport's edge is put at the mark, instantly
     const snapToEndMark = (end, mark, onlyIfPast) => {

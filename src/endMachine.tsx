@@ -107,6 +107,7 @@ export type EndEvent =
     | { type: 'resized', end: End, mark: number }
     | { type: 'measured', end: End, mark: number }
     | { type: 'shifted', delta: number }
+    | { type: 'carried', end: End, by: number }
     | { type: 'reread' }
     | { type: 'left' }
 
@@ -431,6 +432,18 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
             if (ownsActivity(tail)) tail = markedAt(tail, (tail as any).mark - delta)
             if (ownsActivity(head)) head = markedAt(head, (head as any).mark + delta)
+
+            break
+
+        }
+
+        // cells that stood between an end's rows and the axis were taken out: those rows are nearer the axis by what
+        // was taken, and a mark that stands there goes with them
+        case 'carried': {
+
+            const region = regionAt(event.end)
+
+            setRegion(event.end, markedAt(region, (region as any).mark + event.by))
 
             break
 

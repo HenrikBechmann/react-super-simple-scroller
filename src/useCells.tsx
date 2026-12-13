@@ -69,6 +69,7 @@ const useCells = ({
     tellEnd,
     readEnd,
     bringOutrunCradleRef,
+    carryEndMarksRef,
     resetRef,
     updateCurrentAxisReferenceID,
     currentAxisReferenceIDRef,
@@ -1288,7 +1289,10 @@ const useCells = ({
             cradleActual = cradleActualRef.current,
             state = placeholderState(),
             headID = endID('backward'),
-            tailID = endID('forward')
+            tailID = endID('forward'),
+            // cells taken out from between an end's rows and the axis bring those rows nearer the axis: each kept
+            // mark's rows are read before the cells go, and again once they have gone
+            carry = carryEndMarksRef.current && carryEndMarksRef.current()
 
         ids.forEach((id) => {
 
@@ -1331,6 +1335,8 @@ const useCells = ({
             leadTailblockBand: leadTailblockBandRef.current,
             cradleActual,
         })
+
+        carry && carry()
 
     }
 

@@ -138,6 +138,10 @@ export type EndEvent = {
     type: 'shifted';
     delta: number;
 } | {
+    type: 'carried';
+    end: End;
+    by: number;
+} | {
     type: 'reread';
 } | {
     type: 'left';

@@ -1,4 +1,4 @@
-declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, orientationRef, layoutRef, spacingRef, cradlePotentialRef, cradleActualRef, cellPortalListRef, portalIDListRef, cellDataListRef, portalContainerMapRef, cellDimensionsRef, tailblockRef, tailBandListRef, leadTailblockBandRef, headblockRef, headBandListRef, leadHeadblockBandRef, setPortalRenderList, fetchCellsRef, operationsRef, fetchCeilingRef, placeholdersRef, onRunEndedRef, tellEnd, readEnd, bringOutrunCradleRef, resetRef, updateCurrentAxisReferenceID, currentAxisReferenceIDRef, callbacksRef, bandMutationObserverRef, requestIntersectionsConnect, trimCradle, }: {
+declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, orientationRef, layoutRef, spacingRef, cradlePotentialRef, cradleActualRef, cellPortalListRef, portalIDListRef, cellDataListRef, portalContainerMapRef, cellDimensionsRef, tailblockRef, tailBandListRef, leadTailblockBandRef, headblockRef, headBandListRef, leadHeadblockBandRef, setPortalRenderList, fetchCellsRef, operationsRef, fetchCeilingRef, placeholdersRef, onRunEndedRef, tellEnd, readEnd, bringOutrunCradleRef, carryEndMarksRef, resetRef, updateCurrentAxisReferenceID, currentAxisReferenceIDRef, callbacksRef, bandMutationObserverRef, requestIntersectionsConnect, trimCradle, }: {
     scrollerName: any;
     DOMManipulationQueueRef: any;
     viewportRef: any;
@@ -27,6 +27,7 @@ declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, o
     tellEnd: any;
     readEnd: any;
     bringOutrunCradleRef: any;
+    carryEndMarksRef: any;
     resetRef: any;
     updateCurrentAxisReferenceID: any;
     currentAxisReferenceIDRef: any;

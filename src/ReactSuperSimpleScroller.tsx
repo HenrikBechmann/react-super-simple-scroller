@@ -213,6 +213,9 @@ const Viewport = (props) =>{
         // the intersections' bring of a cradle the scroll has outrun, for the answer's task (useIntersections sets
         // it, useCells calls it)
         bringOutrunCradleRef = useRef(null),
+        // the intersections' reading of each kept end mark's rows, made before placeholder cells are taken out: it
+        // hands back the reading to make once they have gone (useIntersections sets it, useCells calls it)
+        carryEndMarksRef = useRef(null),
         // the reset of the cradle to a seed, for a run's answer that leaves the cradle empty (useReset sets it,
         // useCells calls it)
         resetRef = useRef(null),
@@ -648,6 +651,7 @@ const Viewport = (props) =>{
             tellEnd,
             readEnd,
             bringOutrunCradleRef,
+            carryEndMarksRef,
             resetRef,
             updateCurrentAxisReferenceID,
             currentAxisReferenceIDRef,
@@ -740,6 +744,7 @@ const Viewport = (props) =>{
             isEndAskAt,
             onRunEndedRef,
             bringOutrunCradleRef,
+            carryEndMarksRef,
             setEndIndicators:(shown, marks) => setEndIndicators((shown.head || shown.tail) ? {...shown, marks, Component:endIndicatorComponentType()} : null),
 
         }),
