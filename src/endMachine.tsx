@@ -11,8 +11,8 @@
 // stretch out), 'returning' (it is being brought back to the mark, by a glide of the scroll position or a slide of the
 // axis) or 'held' (scrolling is held there).
 //
-// The tie between the two: an activity belongs to an end that is standing or asking; a hold and a slide need it
-// standing; an end that leaves standing or asking ends the activity it owns.
+// The tie between the two: an activity belongs to an end that is standing or asking; a hold needs it standing, and a
+// slide needs it standing or asked by the host's own fill; an end that leaves these ends the activity it owns.
 //
 // The record is replaced, never edited. stepEndMachine is a pure function of a state and an event: it reads no clock
 // and no DOM, and it returns the state it was given where the event changes nothing. The writer's tell is the one
@@ -142,9 +142,13 @@ const tieActivity = (head: EndRegion, tail: EndRegion, activity: EndActivity): E
 
     if (!ownsActivity(region)) return IDLE
 
-    const needsStanding = (activity.at == 'held') || ((activity.at == 'returning') && (activity.way == 'slide'))
+    // a slide is made only at an end the host has fixed. No gesture asks such an end; the host's own fill does, and the
+    // end keeps its mark while that fill is out, so a slide stands there as it does at a standing end
+    const
+        needsStanding = (activity.at == 'held') || ((activity.at == 'returning') && (activity.way == 'slide')),
+        stands = (region.at == 'standing') || ((activity.at == 'returning') && (region.at == 'asking') && (region.by == 'host'))
 
-    return (needsStanding && (region.at != 'standing')) ? IDLE : activity
+    return (needsStanding && !stands) ? IDLE : activity
 
 }
 
