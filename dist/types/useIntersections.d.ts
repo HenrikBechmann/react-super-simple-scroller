@@ -1,4 +1,4 @@
-declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortMomentumFadeRef, AXIS_START_POSITION, DOMManipulationQueueRef, orientationRef, layoutRef, viewportRef, headblockRef, leadHeadblockBandRef, headblockOverflowTriggerRef, tailblockRef, tailblockOverflowTriggerRef, leadTailblockBandRef, cradleActualRef, cradlePotentialRef, headBandListRef, tailBandListRef, intersectionsMapRef, scrollTopRef, scrollLeftRef, axisPositionRef, portalIDListRef, immediateIsScrollingRef, lastScrollEventTimeRef, immediateStopScrollingRef, holdCrossOpenRef, canTakeEndInputRef, tellEnd, readEnd, followEnd, restoreScrollingTimeoutIDRef, callbacksRef, setAxisPosition, slideAxis, readAxisSlide, assertIntersectionsDisconnect, requestIntersectionsConnect, requestIntersectionsReport, fillCradle, updateCurrentAxisReferenceID, trimCradle, isEndFixed, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, isEndAskAt, onRunEndedRef, bringOutrunCradleRef, carryEndMarksRef, setEndIndicators, }: {
+declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortMomentumFadeRef, AXIS_START_POSITION, DOMManipulationQueueRef, orientationRef, layoutRef, viewportRef, headblockRef, leadHeadblockBandRef, headblockOverflowTriggerRef, tailblockRef, tailblockOverflowTriggerRef, leadTailblockBandRef, cradleActualRef, cradlePotentialRef, headBandListRef, tailBandListRef, intersectionsMapRef, scrollTopRef, scrollLeftRef, axisPositionRef, portalIDListRef, immediateIsScrollingRef, lastScrollEventTimeRef, immediateStopScrollingRef, holdCrossOpenRef, canTakeEndInputRef, tellEnd, readEnd, followEnd, restoreScrollingTimeoutIDRef, callbacksRef, setAxisPosition, slideAxis, readAxisSlide, assertIntersectionsDisconnect, requestIntersectionsConnect, requestIntersectionsReport, fillCradle, updateCurrentAxisReferenceID, trimCradle, isEndFixed, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, onRunEndedRef, bringOutrunCradleRef, carryEndMarksRef, setEndIndicators, }: {
     scrollerName: any;
     standardMomentumFadeRef: any;
     shortMomentumFadeRef: any;
@@ -48,7 +48,6 @@ declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortM
     quietReasonAt: any;
     refetchQuietMarks: any;
     clearQuietAt: any;
-    isEndAskAt: any;
     onRunEndedRef: any;
     bringOutrunCradleRef: any;
     carryEndMarksRef: any;

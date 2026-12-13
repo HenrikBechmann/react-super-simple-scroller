@@ -1662,7 +1662,6 @@ const useCells = ({
         quietReasonAt,
         refetchQuietMarks,
         clearQuietAt,
-        isEndAskAt,
         endIndicatorComponentType,
         cutLimits,
         openingStands,
