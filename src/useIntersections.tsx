@@ -823,6 +823,9 @@ const useIntersections = ({
     // begun would be ended with nothing to end it by
     const endOwnsActivity = (end) => isEndStanding(readEnd(), end) || isEndAsking(readEnd(), end)
 
+    // the mark the declared end state holds at the end: none at an end that state has left
+    const declaredMark = (end) => endMarkAt(readEnd(), end)
+
     // the end stands, inside the state and through its re-ask, as the declared end state has it. The mark's drop is
     // made first. An end that state has left does not stand, though a fetch open there still keeps its mark
     const endStands = (end) => {
@@ -965,23 +968,25 @@ const useIntersections = ({
     // growth moves it on, and a shrink leaves the room the viewport had shown. A viewport whose edge is short of the
     // rows' edge has scrolled back to see the content's end, and the mark is reset to it. One definition: nothing
     // that stands past the rows is in it, so the mark that is read is the mark that is kept. Read only where the end
-    // stands, or on entry.
+    // stands, or on entry. The previous mark is the declared end state's (endMachine) where that state has the end,
+    // and the mark's own store where it has left it; a fresh measure takes neither.
     // A content shorter than the viewport is at its head and its tail at once, and it rests at its head. Where the
     // head stands (its own end state, through its re-ask, or the host's empty answer there), the tail's mark is never
     // short of the viewport's forward edge with its leading edge at the head's rest (forwardEdgeAtHeadRest): a mark
     // the viewport could reach only by going past the head's would have each end bring the viewport back from the
     // other's, in turns, for as long as the list stood. A cradle with rows above still to come is crossed, which is
     // how the head is asked for them
-    const endMark = (end) => {
+    const endMark = (end, fresh) => {
 
         const
             state = endStateRef.current[end],
             { viewportEdge, viewportDim } = endGeometry(end),
             rowsEdge = rowsEdgeAt(end),
             headStands = (end == 'tail') && (endStands('head') || isQuietAt('backward')),
-            floor = Math.max(rowsEdge + endSlack(end), headStands ? forwardEdgeAtHeadRest(viewportDim) : 0)
+            floor = Math.max(rowsEdge + endSlack(end), headStands ? forwardEdgeAtHeadRest(viewportDim) : 0),
+            previous = fresh ? null : (declaredMark(end) ?? state.markFromAxis)
 
-        state.markFromAxis = (viewportEdge < rowsEdge) ? floor : Math.max(state.markFromAxis ?? floor, floor)
+        state.markFromAxis = (viewportEdge < rowsEdge) ? floor : Math.max(previous ?? floor, floor)
 
         return state.markFromAxis
 
@@ -989,9 +994,9 @@ const useIntersections = ({
 
     // every reading of the mark is told to the declared end state (endMachine): nothing reports a row at the end
     // growing, so the mark it holds is the one last measured here
-    const measureEndMark = (end) => {
+    const measureEndMark = (end, fresh = false) => {
 
-        const mark = endMark(end)
+        const mark = endMark(end, fresh)
 
         tellEnd({type: 'measured', end, mark})
 
@@ -1006,8 +1011,7 @@ const useIntersections = ({
 
         if (!endHoldsMark(end)) return
 
-        endStateRef.current[end].markFromAxis = null
-        measureEndMark(end)
+        measureEndMark(end, true)
 
     }
 
@@ -1178,7 +1182,9 @@ const useIntersections = ({
 
         if (bothMarksStandAt(end)) {
 
-            tellEnd({type: 'arrived', end, mark: endStateRef.current[end].markFromAxis, enters: false, inputRecent: false, finger: false})
+            // the mark kept is the declared end state's where that state has the end, and the store's at an end it
+            // has left with a fetch open
+            tellEnd({type: 'arrived', end, mark: declaredMark(end) ?? endStateRef.current[end].markFromAxis, enters: false, inputRecent: false, finger: false})
             readViewportAtEnd(end, false)
             readEndIndicators()
             return
@@ -1340,7 +1346,7 @@ const useIntersections = ({
 
             if (!endStands(end)) continue
 
-            if (rebanded) tellEnd({type: 'resized', end, mark: endStateRef.current[end].markFromAxis})
+            if (rebanded) tellEnd({type: 'resized', end, mark: declaredMark(end)})
 
             readEndElastic(end)
 
