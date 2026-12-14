@@ -52,6 +52,7 @@ declare const useCells: ({ scrollerName, DOMManipulationQueueRef, viewportRef, o
     quietReasonAt: (direction: any) => import("./endMachine").EndReason;
     refetchQuietMarks: () => void;
     clearQuietAt: (end: any) => void;
+    withdrawEndAsk: (end: any) => void;
     endIndicatorComponentType: () => any;
     cutLimits: () => {
         forwardCut: number;

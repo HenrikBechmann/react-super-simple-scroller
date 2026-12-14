@@ -28,9 +28,9 @@ import { isEndKnown, endAskedBy, endReasonAt } from './endMachine'
 // positions asked for again, once per ceiling, for as long as they stand. A structural call, a reset or the
 // unmount withdraws the standing placeholders and drops the pending answer.
 // One ask stands no placeholders: the one the end state makes at an end the host has answered empty at, or failed
-// to answer (clearQuietAt sets its record, isEndAskAt reads it). Nothing is placed at that end for it, its count is
-// the cradle's room there, and its rows are added past the end row (addAtEnd, through the adders the inline path
-// uses). The fill that follows those rows is an ordinary one.
+// to answer (clearQuietAt sets its record; its answer and its ceiling judge it by that record, endAskHoldsAt). Nothing
+// is placed at that end for it, its count is the cradle's room there, and its rows are added past the end row
+// (addAtEnd, through the adders the inline path uses). The fill that follows those rows is an ordinary one.
 const useCells = ({
 
     scrollerName,
@@ -578,21 +578,13 @@ const useCells = ({
     // The host's own call of the fill asks at each end again, so the fill's memory of both ends goes, as it does for
     // a structural call. The declared end state is told the call, and not that the ends no longer hold: an end that
     // stands is asked on its mark and never leaves (endMachine, 'refetched'). An ask the end state has waiting or
-    // out is a gesture's, and stays; any other record of an ask at an end goes, and is told as waiting no longer
+    // out is a gesture's, and stays, with its record: only its own answer or its ceiling judges it (endAskHoldsAt)
     const refetchQuietMarks = () => {
 
         const state = placeholderState()
 
-        for (const direction of ['forward', 'backward']) {
-
-            state.quiet[direction] = null
-
-            if (isEndAskAt(direction)) continue
-
-            state.endAsk[direction] = null
-            tellAskWaiting(direction, false)
-
-        }
+        state.quiet.forward = null
+        state.quiet.backward = null
 
         tellEnd({type: 'refetched', end: 'head', part: 'called'})
         tellEnd({type: 'refetched', end: 'tail', part: 'called'})
@@ -600,7 +592,9 @@ const useCells = ({
     }
 
     // a gesture past an end's mark asks there again (the end state's re-ask). With placeholders on, that ask stands
-    // none at its end: the record says so to the fill and to the answer (isEndAskAt)
+    // none at its end, and its record is made here: what the ask was made beside, which its answer and its ceiling
+    // judge it by (endAskHoldsAt). placeholderCap is read here, where the ask is made, and nowhere the ask is judged:
+    // an ask stays what it was made as, whatever the host sets while it waits
     const clearQuietAt = (end) => {
 
         const
@@ -636,14 +630,53 @@ const useCells = ({
 
     }
 
-    // the end state is asking the end again with placeholders on, as the declared end state has it (endMachine): the
-    // ask a gesture made. An end the host's own call of the fill asks is asked as the fill asks anywhere, with
-    // placeholders standing for the rows. The ask's record is read first, for the clearing that read makes
+    // the end state is asking the end again, as the declared end state has it (endMachine): the ask a gesture made.
+    // Nothing is placed at that end while it is asked. An end the host's own call of the fill asks is asked as the
+    // fill asks anywhere, with placeholders standing for the rows. The ask's record is read first, for the clearing
+    // that read makes
     const isEndAskAt = (direction) => {
 
         endAskStandsAt(direction)
 
-        return (placeholderCap() > 0) && (endAskedBy(readEnd(), (direction == 'forward')?'tail':'head') == 'gesture')
+        return endAskedBy(readEnd(), (direction == 'forward')?'tail':'head') == 'gesture'
+
+    }
+
+    // The end state's ask holds, at its answer and at its ceiling, while two things agree: the declared end state
+    // still has the end asked as a gesture's, and the row the ask was made beside is still the row at that end
+    // (endAskStandsAt). Either can go while the ask is out, without the other. Another answer can close the end (an
+    // inline fill's, where the host turned placeholders off meanwhile), and rows can come to the end that the declared
+    // state is not told of, since a fill leaves an end with a fetch open to that fetch's answer. An end still asked
+    // whose row has gone is told so here: this ask is all it waits for, and the ask is no longer for the end as it is
+    const endAskHoldsAt = (direction) => {
+
+        const
+            end = (direction == 'forward')?'tail':'head',
+            stands = endAskStandsAt(direction),
+            asked = endAskedBy(readEnd(), end) == 'gesture'
+
+        if (asked && !stands) tellEnd({type: 'invalidated', end})
+
+        return asked && stands
+
+    }
+
+    // The end state's ask was not made: its task failed before the ask was out (reaskEnd). The end is asked on that
+    // task's word alone, so the declared end state is told the ask is off, and the record of it goes. An ask that is
+    // out stays, and its answer or its ceiling closes the end. An end no longer asked as a gesture's has been told
+    // already
+    const withdrawEndAsk = (end) => {
+
+        const
+            state = placeholderState(),
+            direction = (end == 'tail')?'forward':'backward'
+
+        if (endAskedBy(readEnd(), end) != 'gesture') return
+
+        if (state.pending?.endAsk && (state.pending.direction == direction)) return
+
+        state.endAsk[direction] = null
+        tellEnd({type: 'invalidated', end})
 
     }
 
@@ -974,10 +1007,18 @@ const useCells = ({
 
         pending.controller.abort()
 
-        // the end state's ask is sent again for the room at its end, while its record stands
+        // the end state's ask is sent again for the room at its end, while it holds. One that no longer holds is
+        // closed here as its answer would close it, and is not sent again
+        const endAskHolds = pending.endAsk && endAskHoldsAt(pending.direction)
+
+        if (pending.endAsk && !endAskHolds) {
+            state.endAsk[pending.direction] = null
+            tellAskWaiting(pending.direction, false)
+        }
+
         const
             ids = standingAt(pending.direction),
-            count = pending.endAsk?(isEndAskAt(pending.direction)?roomAt(pending.direction):0):ids.length
+            count = pending.endAsk?(endAskHolds?roomAt(pending.direction):0):ids.length
 
         if (!count) { // every position has been trimmed, or the end state's ask no longer stands; there is nothing to fill
             state.pending = null
@@ -1069,9 +1110,10 @@ const useCells = ({
             source = `fetchCells, ${startCode}`,
             args = [startCode, referenceID, count]
 
-        // an answer to the end state's ask is taken only while that ask's record stands (the cradle and the end row
-        // are as they were). Otherwise it is neither rows nor the end of the data, and that end is filled as any other
-        const endAskStands = endAsk && isEndAskAt(direction)
+        // an answer to the end state's ask is taken only while that ask holds (the end is still asked, and the cradle
+        // and the end row are as they were). Otherwise it is neither rows nor the end of the data, and that end is
+        // filled as any other
+        const endAskStands = endAsk && endAskHoldsAt(direction)
 
         if (endAsk) {
             state.endAsk[direction] = null
@@ -1662,6 +1704,7 @@ const useCells = ({
         quietReasonAt,
         refetchQuietMarks,
         clearQuietAt,
+        withdrawEndAsk,
         endIndicatorComponentType,
         cutLimits,
         openingStands,

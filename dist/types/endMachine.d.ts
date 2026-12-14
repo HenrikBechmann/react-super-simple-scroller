@@ -158,7 +158,7 @@ export type EndEvent = {
 };
 export declare const END_MACHINE_INITIAL: EndMachineState;
 export declare const stepEndMachine: (state: EndMachineState, event: EndEvent) => EndMachineState;
-export declare const endsStoodDown: (before: EndMachineState, after: EndMachineState, event: EndEvent) => End[];
+export declare const endsStoodDown: (before: EndMachineState, after: EndMachineState) => End[];
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;

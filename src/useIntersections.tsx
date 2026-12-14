@@ -84,9 +84,11 @@ const useIntersections = ({
     quietReasonAt,
     refetchQuietMarks,
     clearQuietAt,
+    withdrawEndAsk,
     onRunEndedRef,
     bringOutrunCradleRef,
     carryEndMarksRef,
+    readEndsAtDrainRef,
     setEndIndicators,
 
 }) => {
@@ -981,7 +983,8 @@ const useIntersections = ({
     // was taken, and a mark held at that end goes with them, as it goes with the axis under a shift. The rows' edge
     // is read here before the cells go, at each end the declared end state holds a mark at, and what is handed back
     // reads it again once they have gone and tells how far it moved. The viewport is not read against the mark here:
-    // the fill is part way through its change to the list
+    // the fill is part way through its change to the list. Where the mark moved the record holds that reading as owed
+    // (endMachine: carried), and the queue's drain takes it (readEndsAtDrain), or a reading of the ends before it
     const carryEndMarks = () => {
 
         const held = ['head', 'tail']
@@ -1666,11 +1669,30 @@ const useIntersections = ({
     }
 
     // The reading the record holds as owed (endMachine: a return stopped, a past whose place was taken, a clock the
-    // record does not name), taken where what stood in its way has ended: a hold released, a slide finished, a return
-    // that found nothing to return. Input and the scrolling mode's end take it with their own
+    // record does not name, a mark carried with its rows), taken where what stood in its way has ended: a hold
+    // released, a slide finished, a return that found nothing to return. Input and the scrolling mode's end take it
+    // with their own
     const rereadEndsIfOwed = () => {
 
         if (isReadingOwed(readEnd()) && viewportRef.current) rereadEnds()
+
+    }
+
+    // The queue's last waiting task has ended: every change to the list is a task of the queue, so this follows each
+    // of them, the fill that carried a mark with its rows (carryEndMarks) among them, whichever caller took its
+    // placeholders down and whether or not an answer's end came after it. A reading owed with nothing in its way is
+    // taken here; under a return, a hold or a pull out it stays owed and is taken where that ends
+    readEndsAtDrainRef.current = () => {
+
+        try {
+
+            if (isIdle(readEnd())) rereadEndsIfOwed()
+
+        } catch (error) {
+
+            reportError(callbacksRef, 'readEndsAtDrain', errorMessage(error), [])
+
+        }
 
     }
 
@@ -1971,10 +1993,10 @@ const useIntersections = ({
 
     }
 
-    // An end has been stood down with no rows arriving there, or by rows that answered the host's own fill
-    // (endsStoodDown): the observers are asked to report the layout as it stands, and the evaluation reads the cradle
-    // against the viewport as on any report. A viewport the end's standing held past the cradle is followed from
-    // there, in the sequence of the report and not by a wait
+    // An end has been stood down (endsStoodDown): the observers are asked to report the layout as it stands, and the
+    // evaluation reads the cradle against the viewport as on any report. A viewport the end's standing held past the
+    // cradle, or left on rows fewer than its room, is followed from there, in the sequence of the report and not by a
+    // wait
     const readCradleAfterStandDown = () => requestIntersectionsReport()
 
     followEnd(stopEndedActivity, dropEndMark, readCradleAfterStandDown)
@@ -2090,7 +2112,11 @@ const useIntersections = ({
     // mark it returns to. The fill sends the ask before it first waits, with nothing placed at the end for it, and
     // the bring-back is made then, before the answer is waited for: a host slow to answer does not keep the viewport
     // out past the end (a viewport that goes out past the mark while the answer is out is read as anywhere the end
-    // stands)
+    // stands).
+    //
+    // From the tell to the answer the end is asked on this task's word alone: every reader leaves the end to its ask.
+    // A task that fails before its ask is out has made none, and says so where it fails (withdrawEndAsk), or the end
+    // would stay asked for good with nothing to answer it
     const reaskEnd = (end) => {
 
         tellEnd({type: 'gestureEnded', end, part: 'clock', ask: true, finger: endStateRef.current.touches.size > 0})
@@ -2110,6 +2136,12 @@ const useIntersections = ({
                 glideToEndMark(end)
 
                 await answered
+
+            } catch (error) {
+
+                withdrawEndAsk(end)
+
+                throw error
 
             } finally {
 

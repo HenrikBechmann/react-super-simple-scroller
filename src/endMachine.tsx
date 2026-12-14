@@ -39,8 +39,9 @@
 // A reading of the viewport that is owed at an end (EndOwed) is kept here and nowhere else. The record holds one
 // activity, so a clock it is told to arm beside a return or a hold is not armed, and a past whose place another
 // activity takes has its clock stopped: the reading that clock was to end in is owed at its end, with the ask the
-// clock carried. A return that was started and is stopped leaves its end owed too. What is owed is taken where the
-// ends are read again ('reread'), and stays owed while scrolling is held, since a held viewport is read by nothing.
+// clock carried. A return that was started and is stopped leaves its end owed too, and so does a mark carried with
+// its rows ('carried'). What is owed is taken where the ends are read again ('reread'), and stays owed while scrolling
+// is held, since a held viewport is read by nothing.
 //
 // Rows that take the cell of an end that carries a mark, and rows answered to that end's own ask, leave the leaving
 // owed (leaveOwed). They are told from a fill that is part way through its change to the list, where the viewport is
@@ -475,12 +476,17 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         }
 
         // cells that stood between an end's rows and the axis were taken out: those rows are nearer the axis by what
-        // was taken, and a mark that stands there goes with them
+        // was taken, and a mark that stands there goes with them. The fill that took them out is part way through its
+        // change to the list and reads no viewport, so a mark that moved has not been read against the viewport where
+        // it now stands: that reading is owed at its end. An end that carries no mark has none to move, and is owed
+        // nothing
         case 'carried': {
 
             const region = regionAt(event.end)
 
             setRegion(event.end, markedAt(region, (region as any).mark + event.by))
+
+            if (event.by && ownsActivity(region)) owe(event.end, false)
 
             break
 
@@ -550,32 +556,23 @@ const takesThePlaceOf = (activity: EndActivity, before: EndActivity) =>
         ((activity.at != before.at) && !((before.at == 'past') && (activity.at == 'returning'))) ||
         ((activity.at == 'returning') && (before.at == 'returning') && (activity.way != before.way)))
 
-// The ends a step stands down with no rows arriving there: each end that stood before the step (standing, or being
-// asked again) and does not after it, whatever the event, unless the event is rows arriving at that end. Rows are
-// followed by the fill that brings them, which reads the viewport at its end (leaveOwed). An end stood down any other
-// way (its row taken out of the cradle, its memory cleared, its waiting ask dropped) is followed by nothing: its
-// standing was what kept the cradle from following the viewport there, and where the viewport is past the cradle no
-// observer need report again. The writer hands each such end to the scroller, which has the cradle read. Rows that
-// take an end the host's own fill asked are handed over as well: nothing brought the viewport back for that ask, as
-// the end's own ask does, and the rows stand where placeholders stood for it, which moves no observer
-export const endsStoodDown = (before: EndMachineState, after: EndMachineState, event: EndEvent): End[] => {
-
-    const askedByHost = (region: EndRegion) => (region.at == 'asking') && (region.by == 'host')
-
-    if ((event.type == 'invalidated') && (event.cause == 'rows') && !askedByHost(before[event.end])) return []
-    if ((event.type == 'answered') && (event.outcome == 'rows')) return []
-
-    return (['head', 'tail'] as End[]).filter((end) => ownsActivity(before[end]) && !ownsActivity(after[end]))
-
-}
+// The ends a step stands down: each end that stood before the step (standing, or being asked again) and does not
+// after it, whatever the event. An end's standing is what keeps the cradle from following the viewport there, so from
+// that step the cradle is what follows the viewport at that end, and nothing tells the cradle: where the viewport is
+// past the cradle, or on rows that took the place of placeholders, no observer need report again. The writer hands
+// each such end to the scroller, which has the cradle read. Rows arriving at the end are no exception. The fill that
+// brings them reads the viewport against the mark the end is leaving (leaveOwed), and that reading asks for no rows:
+// an answer shorter than the room at its end leaves the cradle short of the viewport with nothing owed to it
+export const endsStoodDown = (before: EndMachineState, after: EndMachineState): End[] =>
+    (['head', 'tail'] as End[]).filter((end) => ownsActivity(before[end]) && !ownsActivity(after[end]))
 
 // The writer follows the record. Where a step stops naming an activity, and not by the activity's own event, the
 // follower is given what the record stopped naming, in that step, after the record is assigned: the scroller ends the
 // thing itself there, at the one place the record is told. That is where the activity's end no longer owns it (the
 // tie), and where another activity takes its place (taken): the record holds one, so what it names is all there is.
 // An end left because rows took its cell is handed over in the same step, before the follower: a mark the scroller
-// kept there was measured before those rows, and goes at the one place the record is told. An end stood down with no
-// rows arriving is handed over first of all (endsStoodDown)
+// kept there was measured before those rows, and goes at the one place the record is told. An end stood down is
+// handed over first of all (endsStoodDown)
 export const createEndMachine = () => {
 
     let state = END_MACHINE_INITIAL
@@ -590,7 +587,7 @@ export const createEndMachine = () => {
 
             state = stepEndMachine(state, event)
 
-            if (standDownFollower) endsStoodDown(before, state, event).forEach(standDownFollower)
+            if (standDownFollower) endsStoodDown(before, state).forEach(standDownFollower)
 
             if (rowsFollower && (event.type == 'invalidated') && (event.cause == 'rows')) rowsFollower(event.end)
 

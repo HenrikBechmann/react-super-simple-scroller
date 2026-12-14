@@ -154,9 +154,12 @@ const Viewport = (props) =>{
                     'insert, remove, move, replace, fetchCradleCells or restoreScrollPositions before it returns is that shape'
                 reportWarning(callbacksRef, 'queue', message, [], { waitedMs, waiting })
             },
-            // a reconnect asked for during a cradle task is refused while the queue is busy, and the queue is the one
-            // writer that knows when it has drained: it ticks the flush below, which connects after the task's commit
+            // the queue is the one writer that knows when it has drained. The ends are read there where the record
+            // holds a reading as owed (readEndsAtDrain): the tasks that ended may have moved a mark no reader
+            // followed. A reconnect asked for during a cradle task is refused while the queue is busy: the drain
+            // ticks the flush below, which connects after the task's commit
             onIdle: () => {
+                if (isMountedRef.current && readEndsAtDrainRef.current) readEndsAtDrainRef.current()
                 if (intersectionsConnectWantedRef.current && isMountedRef.current) setConnectTick(tick => tick + 1)
             },
             // calls still waiting at the unmount are answered false and not run, as a call made after it is
@@ -216,6 +219,9 @@ const Viewport = (props) =>{
         // the intersections' reading of each kept end mark's rows, made before placeholder cells are taken out: it
         // hands back the reading to make once they have gone (useIntersections sets it, useCells calls it)
         carryEndMarksRef = useRef(null),
+        // the intersections' reading of the ends where the record holds one as owed, for the queue's drain
+        // (useIntersections sets it, the queue calls it)
+        readEndsAtDrainRef = useRef(null),
         // the reset of the cradle to a seed, for a run's answer that leaves the cradle empty (useReset sets it,
         // useCells calls it)
         resetRef = useRef(null),
@@ -613,7 +619,7 @@ const Viewport = (props) =>{
     // ===================[ breakout code to use* modules ]======================
 
     const 
-        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
+        {getCells, withdrawPlaceholders, abortFetches, clearPlaceholders, isEndFixed, isCellScrollRestored, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, withdrawEndAsk, endIndicatorComponentType, cutLimits, openingStands, rebuildPlaceholderPortals, placeholderReport} = useCells({
 
             scrollerName,
 
@@ -742,9 +748,11 @@ const Viewport = (props) =>{
             quietReasonAt,
             refetchQuietMarks,
             clearQuietAt,
+            withdrawEndAsk,
             onRunEndedRef,
             bringOutrunCradleRef,
             carryEndMarksRef,
+            readEndsAtDrainRef,
             setEndIndicators:(shown, marks) => setEndIndicators((shown.head || shown.tail) ? {...shown, marks, Component:endIndicatorComponentType()} : null),
 
         }),
