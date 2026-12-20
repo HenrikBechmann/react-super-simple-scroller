@@ -981,6 +981,9 @@ const useCells = ({
                     // there, so the rows fill under the viewport; an ask that fill lets go is answered late
                     if (bringOutrunCradleRef.current && bringOutrunCradleRef.current()) fillWithPlaceholders()
                     await applyAnswer(pending, attempt, answer) // with the seed it makes for a cradle it left empty
+                } catch (error) {
+                    closeFailedAnswer(pending)
+                    throw error
                 } finally {
                     requestIntersectionsConnect()
                 }
@@ -1052,6 +1055,18 @@ const useCells = ({
         pending.controller?.abort()
         state.pending = null
         tellAskOut()
+
+    }
+
+    // An answer whose task fails is spent, and the ask's ceiling went as the answer came: nothing else closes the
+    // ask, and while it is out the host is asked nothing more at either end. It is closed here, where it is still
+    // the one out. An end's own ask is then off, whichever step failed, and the declared end state is told so, as
+    // it is for a re-ask that was never sent (withdrawEndAsk)
+    const closeFailedAnswer = (pending) => {
+
+        if (placeholderState().pending === pending) dropPending()
+
+        if (pending.endAsk) withdrawEndAsk((pending.direction == 'forward')?'tail':'head')
 
     }
 

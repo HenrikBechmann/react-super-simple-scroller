@@ -1390,10 +1390,17 @@ const useIntersections = ({
     // is drawn where the hand is in the event's own frame: every write of the axis reads it in the same turn, so
     // none is lost to this one. A viewport the browser has brought to the mark or inside it, over an axis a pull
     // left between pixels, has its axis put on a whole one (settleAxisAtEnd). The pull's figures are the record's
-    // (endStretchAt): each reading made here is told, and the next is measured from what the record holds
+    // (endStretchAt): each reading made here is told, and the next is measured from what the record holds.
+    //
+    // An open end is drawn on the same curve, here and nowhere else: no input is taken there and no scroll is held
+    // (its listeners stay passive, and rows may yet come), so every scroll that carries the viewport past its mark
+    // is travel, a momentum's from inside the list included, and nothing arrives. It is drawn while the end stands
+    // and while it is asked again, by a gesture or by the host's fill: an end is asked again only from standing, so
+    // a scroll toward rows that are on their way, at an end that is away or known, is never capped. The gesture's
+    // clock, its ask and the glide back are as they were, over the gap that is drawn
     const drawEndElastic = (end) => {
 
-        if (!isEndFixed(end) || !insideEndState(end)) {
+        if (isEndFixed(end) ? !insideEndState(end) : !endOwnsActivity(end)) {
             tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
             return
         }
@@ -1411,11 +1418,11 @@ const useIntersections = ({
 
         if (held || (moved <= 0)) {
             tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, cap), drawn: gap, short: past <= -1})
-            if (!gap && !Number.isInteger(axis)) settleAxisAtEnd(end)
+            if (isEndFixed(end) && !gap && !Number.isInteger(axis)) settleAxisAtEnd(end)
             return
         }
 
-        if (!stretch.travel && !endStateRef.current.touches.size && (isScrollInputRecent() || (stretch.short && !restsAreOne()))) {
+        if (isEndFixed(end) && !stretch.travel && !endStateRef.current.touches.size && (isScrollInputRecent() || (stretch.short && !restsAreOne()))) {
 
             const
                 state = endStateRef.current[end],
@@ -1450,7 +1457,7 @@ const useIntersections = ({
     // next scroll event is measured from there
     const readEndElastic = (end) => {
 
-        if (!isEndFixed(end) || !insideEndState(end)) {
+        if (isEndFixed(end) ? !insideEndState(end) : !endOwnsActivity(end)) {
             tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
             return
         }
@@ -1835,6 +1842,10 @@ const useIntersections = ({
             slideToEndMark(end)
             return
         }
+
+        // a gap that opened with no scroll (a resize, an answer that came back empty under the viewport) is told as
+        // it is, so that the glide's own scroll events are read as a gap that closes, never as travel
+        readEndElastic(end)
 
         // read before the tell: after it the record names this target, whether or not a scroll to it is running
         const running = glideTarget(readEnd()) === position
