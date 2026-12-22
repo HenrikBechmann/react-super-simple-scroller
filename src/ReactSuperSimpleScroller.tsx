@@ -303,8 +303,7 @@ const Viewport = (props) =>{
         // timeout id's
         scrollMomentumTimeoutIDRef = useRef(null),
         // the reset of the scroll position, where it moves the viewport, is reported like any scroll, by a scroll
-        // event and a scrollend in the same rendering step: 'scroll' while that scroll event is owed, 'scrollend'
-        // from it until the next event of either kind
+        // event: 'scroll' while that event is owed
         resetReportRef = useRef(null),
         restoreScrollingTimeoutIDRef = useRef(null),
         resizeTimeoutIDRef = useRef(null),
@@ -689,8 +688,8 @@ const Viewport = (props) =>{
         }),
 
         {
-            evaluateIntersections, followViewport, bringOutrunCradle, onEndScroll, onEndScrollingModeEnd, onEndWheel,
-            onEndTouchStart, onEndTouchMove, isBringingBack, endStateReport, readEndsAfterResize, refetchEnds,
+            evaluateIntersections, followViewport, bringOutrunCradle, onEndScroll, onEndScrollingModeEnd, hearEndInput,
+            onEndTouchStart, endStateReport, readEndsAfterResize, refetchEnds,
         } = useIntersections({
 
             scrollerName,
@@ -706,6 +705,7 @@ const Viewport = (props) =>{
             immediateStopScrollingRef,
             holdCrossOpenRef,
             canTakeEndInputRef,
+            endInputListenersRef,
             tellEnd,
             readEnd,
             followEnd,
@@ -999,13 +999,14 @@ const Viewport = (props) =>{
         scrollendSupportedRef.current = typeof window !== 'undefined' && 'onscrollend' in window
         if (scrollendSupportedRef.current) viewport.addEventListener('scrollend', onViewportScrollEnd, { passive: true })
 
-        // The end state hears the user's input: its bring-back stops for it, and a pull that starts at a fixed
-        // end's mark is the scroller's to draw. Native listeners: the cells are portals rendered beside the
-        // viewport, and their React events do not pass through it. A touch's start is never cancelled, so it is
-        // heard passively, for the scroller's life; the wheel and a finger's moves are the next effect's. The
-        // handlers read the hook's refs alone, so the closures of the render that put them on serve until they
-        // are taken off
+        // The end state hears the user's input: a return under way gives way to it, and a pull that starts at
+        // the mark of an end that takes input is the scroller's to draw. Native listeners: the cells are portals
+        // rendered beside the viewport, and their React events do not pass through it. A touch's start is never
+        // cancelled, so it is heard passively, for the scroller's life; the wheel and a finger's moves are heard
+        // as the end state has it, from here and at each change of it (hearEndInput). The handlers read the
+        // hook's refs alone, so the closures of the render that put them on serve until they are taken off
         viewport.addEventListener('touchstart', onEndTouchStart, { passive: true })
+        hearEndInput()
 
         return () => {
             isMountedRef.current = false
@@ -1027,38 +1028,6 @@ const Viewport = (props) =>{
         }
 
     },[])
-
-    // A wheel and a finger's move can be cancelled only by a listener that is not passive, and the browser waits
-    // for such a listener before it scrolls. The one input the scroller cancels is a pull at a fixed end's mark, so
-    // the two are heard that way only by a list that operations.fixedEnds gives a fixed end, and passively by every
-    // other list. The choice follows the option and not the end state: whether a touch's moves can be cancelled is
-    // settled as the touch starts, before the list is known to reach a fixed end under it. The option is read after
-    // every render, and not in one, since a value that cannot be used is reported to the host as it is read; the
-    // listeners are changed only where the reading has, and the mount's cleanup takes off what stands. The option
-    // is read each time it is used and the listeners follow it at a render, so the take is told how the viewport
-    // hears (canTakeEndInputRef) and cancels nothing it hears passively
-    useEffect(()=>{
-
-        const
-            viewport = viewportRef.current,
-            heard = endInputListenersRef.current,
-            takesEndInput = isEndFixed('head') || isEndFixed('tail')
-
-        if (heard?.takesEndInput === takesEndInput) return
-
-        if (heard) {
-            viewport.removeEventListener('wheel', heard.onEndWheel)
-            viewport.removeEventListener('touchmove', heard.onEndTouchMove)
-        }
-
-        const options = { passive: !takesEndInput }
-
-        viewport.addEventListener('wheel', onEndWheel, options)
-        viewport.addEventListener('touchmove', onEndTouchMove, options)
-        endInputListenersRef.current = { takesEndInput, onEndWheel, onEndTouchMove }
-        canTakeEndInputRef.current = takesEndInput
-
-    })
 
     // cradle position initialization
     useEffect(()=>{
@@ -1230,16 +1199,7 @@ const Viewport = (props) =>{
     // scrollTo, and each of those sends a scrollend of its own: the fade timer ends the mode once the pin is released
     const onViewportScrollEnd = useCallback(() => {
 
-        // the scrollend that comes with the reset's own scroll event ends the reset, not a bring-back begun since:
-        // ending the mode on it would reset the position under that bring-back and stop it, and its own scrollend
-        // ends the mode
-        const ownReset = (resetReportRef.current == 'scrollend')
-
-        if (ownReset) resetReportRef.current = null
-
         if (immediateStopScrollingRef.current) return
-
-        if (ownReset && isBringingBack()) return
 
         endScrollingMode()
 
@@ -1252,7 +1212,7 @@ const Viewport = (props) =>{
 
         const ownReset = (resetReportRef.current == 'scroll')
 
-        resetReportRef.current = ownReset ? 'scrollend' : null
+        resetReportRef.current = null
 
         clearTimeout(scrollMomentumTimeoutIDRef.current)
         if (immediateStopScrollingRef.current) {

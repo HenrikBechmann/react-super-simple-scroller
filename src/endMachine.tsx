@@ -8,11 +8,14 @@
 // viewport has reached the known end, and the list is stabilized on a mark there) and 'asking' (the host is asked
 // there again, on the mark: by a gesture past it, or by the host's own call of its fill). The viewport does at most one
 // thing at an end (EndActivity): 'past' (it stands past the mark, with the gesture's clock running or an elastic
-// stretch out), 'returning' (it is being brought back to the mark, by a glide of the scroll position or a slide of the
-// axis) or 'held' (scrolling is held there).
+// stretch out), 'returning' (it is being brought back to the mark, by a slide of the axis) or 'held' (scrolling is
+// held there).
 //
-// The tie between the two: an activity belongs to an end that is standing or asking; a hold needs it standing, and a
-// slide needs it standing or asked by the host's own fill; an end that leaves these ends the activity it owns.
+// The tie between the two: an activity belongs to an end that is standing or asking, and a hold needs it standing; an
+// end that leaves these ends the activity it owns.
+//
+// An end takes the user's input only while it stands (takesInput). How the viewport hears that input follows the
+// record: where a step changes whether an end takes input, the writer says so in that step (the input follower).
 //
 // The record is replaced, never edited. stepEndMachine is a pure function of a state and an event: it reads no clock
 // and no DOM, and it returns the state it was given where the event changes nothing. The writer's tell is the one
@@ -21,8 +24,8 @@
 // The declaration runs beside the fields the scroller acts on (the end state and the hold in useIntersections, the
 // fill's end memory in useCells): each of their writes is told here as the event that causes it. The scroller reads
 // the record through the readings at the foot of this file, and no other way: whether an end is known, standing or
-// asking, its reason and its mark; whether scrolling is held at an end; whether a gesture's clock runs at an end, or
-// a slide back; whether a glide is out, and to where; an end's stretch; whether a reading is owed; and, where the
+// asking, its reason and its mark; whether an end takes input; whether scrolling is held at an end; whether a
+// gesture's clock runs at an end, or a slide back; an end's stretch; whether a reading is owed; and, where the
 // viewport comes to rest, whether anything is under way. The fields keep one activity, as the record does: what the
 // record stops naming is ended in them in that step (the follower, below), and a gesture's clock is started only
 // where the record names it.
@@ -61,7 +64,7 @@ export type EndRegion =
 export type EndActivity =
     | { at: 'idle' }
     | { at: 'past', end: End, clock: boolean, ask: boolean }
-    | { at: 'returning', end: End, way: 'glide' | 'slide', target: number | null }
+    | { at: 'returning', end: End, target: number | null }
     | { at: 'held', end: End }
 
 // An end's elastic stretch: what a pull past the mark has travelled there, what of that is drawn, and whether the
@@ -88,8 +91,9 @@ export type EndMachineState = {
 // 'scrolled' is a reading of the viewport against an end's mark: whether it stands past the mark and the gesture's
 // clock is running ('clock'), the elastic stretch ('stretch'), what a stretch left at an end going as the other end's
 // gap opens ('closed'), or an arrival that holds the scrolling at a fixed end ('arrival'). 'gestureEnded' is the
-// clock running out ('clock', which asks an open end again and decides the return) and the return starting
-// ('return'). The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
+// clock running out ('clock', which asks an open end again and decides the return) and the return starting, with
+// the place the axis rests at ('return'). 'input' is a slide folded into what follows it, and 'returned' a slide that
+// has finished. The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
 // again, each against its mark: it takes what the ends are owed. 'fetch' carries the one fact of an end's fetch that
 // has changed. 'left' is the leaving made at a fill's end: it takes what the fill's tells left owed of it.
 // 'refetched' is the host's own call of its fill, told in parts as well: the call ('called'), and the call's task
@@ -101,14 +105,14 @@ export type EndEvent =
     | { type: 'scrolled', end: End, read: 'stretch', travel: number, drawn: number, short: boolean }
     | { type: 'scrolled', end: End, read: 'closed' }
     | { type: 'scrolled', end: End, read: 'arrival' }
-    | { type: 'input', way: 'glide' | 'slide' }
+    | { type: 'input' }
     | { type: 'gestureEnded', end: End, part: 'clock', ask: boolean, finger: boolean }
-    | { type: 'gestureEnded', end: End, part: 'return', way: 'glide' | 'slide', target: number }
+    | { type: 'gestureEnded', end: End, part: 'return', target: number }
     | { type: 'answered', end: End, outcome: 'rows' | 'none' | 'failed' }
     | { type: 'invalidated', end: End, cause?: 'rows' | 'placeholders' }
     | { type: 'refetched', end: End, part: 'called' | 'unasked' }
     | { type: 'fetch', end: End, placeholders?: boolean, out?: boolean, waiting?: boolean }
-    | { type: 'returned', way: 'glide' | 'slide' }
+    | { type: 'returned' }
     | { type: 'holdReleased' }
     | { type: 'resized', end: End, mark: number }
     | { type: 'measured', end: End, mark: number }
@@ -134,6 +138,11 @@ export const END_MACHINE_INITIAL: EndMachineState = {
 
 const ownsActivity = (region: EndRegion) => (region.at == 'standing') || (region.at == 'asking')
 
+// An end takes the user's input only while it stands: the viewport rests at an end whose host has said there is no
+// more, so no rows are waited for there, and an input taken there holds nothing back. An end that is asked again
+// takes none, whoever asks: rows may be on their way to it
+const takesInput = (region: EndRegion) => region.at == 'standing'
+
 // the tie: what is left of an activity once its end has moved
 const tieActivity = (head: EndRegion, tail: EndRegion, activity: EndActivity): EndActivity => {
 
@@ -143,13 +152,10 @@ const tieActivity = (head: EndRegion, tail: EndRegion, activity: EndActivity): E
 
     if (!ownsActivity(region)) return IDLE
 
-    // a slide is made only at an end the host has fixed. No gesture asks such an end; the host's own fill does, and the
-    // end keeps its mark while that fill is out, so a slide stands there as it does at a standing end
-    const
-        needsStanding = (activity.at == 'held') || ((activity.at == 'returning') && (activity.way == 'slide')),
-        stands = (region.at == 'standing') || ((activity.at == 'returning') && (region.at == 'asking') && (region.by == 'host'))
-
-    return (needsStanding && !stands) ? IDLE : activity
+    // a hold needs its end standing. A return does not: the gesture's end asks an open end again and starts the slide
+    // back in one task, and the host's own fill asks an end a slide may be running at. The end keeps its mark while it
+    // is asked, so the slide stands there as it does at a standing end; rows that answer take the end, and the slide
+    return ((activity.at == 'held') && (region.at != 'standing')) ? IDLE : activity
 
 }
 
@@ -214,9 +220,8 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         }
 
         // the viewport is at an end whose data has ended. An entry (enters) takes the hold where input is recent,
-        // unless a glide is out (one decided and not started is not) or a finger is down. A hold that stands stays
-        // where the input took it, at this end or the other: an answer is not input, and does not aim the hold
-        // again. An end found on a mark it kept takes nothing
+        // unless a finger is down. A hold that stands stays where the input took it, at this end or the other: an
+        // answer is not input, and does not aim the hold again. An end found on a mark it kept takes nothing
         case 'arrived': {
 
             const { end, mark, enters, inputRecent, finger } = event, region = regionAt(end)
@@ -225,9 +230,7 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
             else if (region.at == 'known') setRegion(end, { at: 'standing', mark, why: region.why })
             else setRegion(end, markedAt(region, mark))
 
-            const gliding = (activity.at == 'returning') && (activity.way == 'glide') && (activity.target !== null)
-
-            if (enters && !gliding && !finger && inputRecent && (activity.at != 'held')) activity = { at: 'held', end }
+            if (enters && !finger && inputRecent && (activity.at != 'held')) activity = { at: 'held', end }
 
             break
 
@@ -301,12 +304,13 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         }
 
-        // a wheel, or a touch's start, stops the return of its way; so does a slide folded into what follows it
+        // a slide is folded into what follows it: an input taken at its end, a wheel, a touch's start
         case 'input':
-        // the return of its way is over: scrolling has ended after a glide, or a slide has finished
+        // the slide has finished. Either ends a return that has started; one that is decided and not started has no
+        // slide to fold or to finish
         case 'returned': {
 
-            if ((activity.at == 'returning') && (activity.way == event.way)) activity = IDLE
+            if ((activity.at == 'returning') && (activity.target !== null)) activity = IDLE
 
             break
 
@@ -326,7 +330,7 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
                 if (asks) setRegion(end, { at: 'asking', mark: (region as any).mark, by: 'gesture' })
 
                 if (asks && !event.finger && (activity.at != 'held')) {
-                    if ((activity.at != 'returning') || (activity.end != end)) activity = { at: 'returning', end, way: 'glide', target: null }
+                    if ((activity.at != 'returning') || (activity.end != end)) activity = { at: 'returning', end, target: null }
                 } else if (event.finger && (activity.at == 'returning') && (activity.end == end) && (activity.target === null)) {
                     activity = IDLE
                 } else {
@@ -335,10 +339,10 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
             } else if (activity.at != 'held') {
 
-                const { way, target } = event
+                const { target } = event
 
-                if ((activity.at != 'returning') || (activity.end != end) || (activity.way != way) || (activity.target !== target)) {
-                    activity = { at: 'returning', end, way, target }
+                if ((activity.at != 'returning') || (activity.end != end) || (activity.target !== target)) {
+                    activity = { at: 'returning', end, target }
                 }
 
             }
@@ -527,7 +531,7 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         }
 
-    } else if ((ended.at == 'returning') && ((ended.way == 'slide') || (ended.target !== null))) {
+    } else if ((ended.at == 'returning') && (ended.target !== null)) {
 
         // a return that had started and is stopped, with its end or by what took its place, leaves the viewport where
         // it had come to: the reading it would have ended in is owed
@@ -548,13 +552,12 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 }
 
 // one activity has taken the place of another: a different thing, or the same thing at the other end. A clock that
-// stops under its stretch, a return that is decided and then started, and a glide given a new target are one activity.
-// And the return that begins at the end the viewport was past is that stretch's own ending (its clock has run out),
-// which the scroller makes itself: nothing took its place
+// stops under its stretch, and a return that is decided and then started, are one activity. And the return that begins
+// at the end the viewport was past is that stretch's own ending (its clock has run out), which the scroller makes
+// itself: nothing took its place
 const takesThePlaceOf = (activity: EndActivity, before: EndActivity) =>
     (activity.at != 'idle') && (before.at != 'idle') && ((activity.end != before.end) ||
-        ((activity.at != before.at) && !((before.at == 'past') && (activity.at == 'returning'))) ||
-        ((activity.at == 'returning') && (before.at == 'returning') && (activity.way != before.way)))
+        ((activity.at != before.at) && !((before.at == 'past') && (activity.at == 'returning'))))
 
 // The ends a step stands down: each end that stood before the step (standing, or being asked again) and does not
 // after it, whatever the event. An end's standing is what keeps the cradle from following the viewport there, so from
@@ -572,10 +575,13 @@ export const endsStoodDown = (before: EndMachineState, after: EndMachineState): 
 // tie), and where another activity takes its place (taken): the record holds one, so what it names is all there is.
 // An end left because rows took its cell is handed over in the same step, before the follower: a mark the scroller
 // kept there was measured before those rows, and goes at the one place the record is told. An end stood down is
-// handed over first of all (endsStoodDown)
+// handed over before those (endsStoodDown). And before any of them, where the step changes whether an end takes the
+// user's input, the input follower is called: the scroller changes how the viewport hears that input there, in the
+// task that moved the record, so no input is heard in between as the record no longer has it
 export const createEndMachine = () => {
 
     let state = END_MACHINE_INITIAL
+    let inputFollower: (() => void) | null = null
     let follower: ((ended: EndActivity, taken: boolean) => void) | null = null
     let rowsFollower: ((end: End) => void) | null = null
     let standDownFollower: ((end: End) => void) | null = null
@@ -586,6 +592,8 @@ export const createEndMachine = () => {
             const before = state, { activity } = state
 
             state = stepEndMachine(state, event)
+
+            if (inputFollower && (anEndTakesInput(before) != anEndTakesInput(state))) inputFollower()
 
             if (standDownFollower) endsStoodDown(before, state).forEach(standDownFollower)
 
@@ -598,10 +606,11 @@ export const createEndMachine = () => {
 
         },
         read: () => state,
-        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void) => {
+        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void) => {
             follower = fn
             rowsFollower = rows
             standDownFollower = stoodDown
+            inputFollower = input
         },
     }
 
@@ -641,24 +650,24 @@ export const endMarkAt = (state: EndMachineState, end: End): number | null => {
 
 }
 
+// an end takes the user's input: a wheel or a finger's move that starts on its mark and goes outward is cancelled
+// there, and drawn as a stretch
+export const endTakesInput = (state: EndMachineState, end: End) => takesInput(state[end])
+
+// one end or the other takes input: the viewport hears a wheel and a finger's move so that it can cancel them
+export const anEndTakesInput = (state: EndMachineState) => takesInput(state.head) || takesInput(state.tail)
+
 // what a pull past an end has travelled, what of that is drawn, and whether the viewport was short of the mark there
 export const endStretchAt = (state: EndMachineState, end: End): EndStretch => state.stretch[end]
 
-// The activity's readings. Scrolling is held at an end. One viewport has one glide, so its reading takes no end: a glide
-// is out once its scroll has been started, and a return that is decided and not started is no glide yet
+// The activity's readings. Scrolling is held at an end
 
 export const isEndHeld = (state: EndMachineState, end: End) => (state.activity.at == 'held') && (state.activity.end == end)
 
-export const isGliding = (state: EndMachineState) =>
-    (state.activity.at == 'returning') && (state.activity.way == 'glide') && (state.activity.target !== null)
-
-// the scroll position the glide was started to, and null where none is out
-export const glideTarget = (state: EndMachineState): number | null =>
-    ((state.activity.at == 'returning') && (state.activity.way == 'glide')) ? state.activity.target : null
-
-// a slide of the axis is bringing an end's content back to its mark
+// a slide of the axis is bringing an end's content back to its mark: one that has started. A return that is decided
+// and not started is no slide yet
 export const isEndSliding = (state: EndMachineState, end: End) =>
-    (state.activity.at == 'returning') && (state.activity.end == end) && (state.activity.way == 'slide')
+    (state.activity.at == 'returning') && (state.activity.end == end) && (state.activity.target !== null)
 
 // a gesture's clock runs at an end: the viewport is past the mark there, and the wait for its input to fade has begun
 export const isEndClockRunning = (state: EndMachineState, end: End) =>

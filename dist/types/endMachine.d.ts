@@ -29,7 +29,6 @@ export type EndActivity = {
 } | {
     at: 'returning';
     end: End;
-    way: 'glide' | 'slide';
     target: number | null;
 } | {
     at: 'held';
@@ -100,7 +99,6 @@ export type EndEvent = {
     read: 'arrival';
 } | {
     type: 'input';
-    way: 'glide' | 'slide';
 } | {
     type: 'gestureEnded';
     end: End;
@@ -111,7 +109,6 @@ export type EndEvent = {
     type: 'gestureEnded';
     end: End;
     part: 'return';
-    way: 'glide' | 'slide';
     target: number;
 } | {
     type: 'answered';
@@ -133,7 +130,6 @@ export type EndEvent = {
     waiting?: boolean;
 } | {
     type: 'returned';
-    way: 'glide' | 'slide';
 } | {
     type: 'holdReleased';
 } | {
@@ -162,7 +158,7 @@ export declare const endsStoodDown: (before: EndMachineState, after: EndMachineS
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;
-    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void) => void;
+    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void) => void;
 };
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
@@ -170,10 +166,10 @@ export declare const isEndAsking: (state: EndMachineState, end: End) => boolean;
 export declare const endAskedBy: (state: EndMachineState, end: End) => "gesture" | "host" | null;
 export declare const endReasonAt: (state: EndMachineState, end: End) => EndReason | null;
 export declare const endMarkAt: (state: EndMachineState, end: End) => number | null;
+export declare const endTakesInput: (state: EndMachineState, end: End) => boolean;
+export declare const anEndTakesInput: (state: EndMachineState) => boolean;
 export declare const endStretchAt: (state: EndMachineState, end: End) => EndStretch;
 export declare const isEndHeld: (state: EndMachineState, end: End) => boolean;
-export declare const isGliding: (state: EndMachineState) => boolean;
-export declare const glideTarget: (state: EndMachineState) => number | null;
 export declare const isEndSliding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndClockRunning: (state: EndMachineState, end: End) => boolean;
 export declare const isIdle: (state: EndMachineState) => boolean;
