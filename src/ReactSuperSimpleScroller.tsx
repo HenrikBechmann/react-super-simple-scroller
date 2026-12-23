@@ -1215,6 +1215,14 @@ const Viewport = (props) =>{
         resetReportRef.current = null
 
         clearTimeout(scrollMomentumTimeoutIDRef.current)
+
+        // under the pin, an event that finds the viewport where the pin keeps it reports no move the browser made:
+        // it follows the pin's own put-back, or the scroller's reset as scrolling mode ends. A hold lasts as long
+        // as its input does (useIntersections: quietWindowLeft), and such an event is not input: its time is not kept
+        const pinnedInPlace = immediateStopScrollingRef.current && ((orientationRef.current == 'vertical')
+            ? (target.scrollTop === scrollTopRef.current)
+            : (target.scrollLeft === scrollLeftRef.current))
+
         if (immediateStopScrollingRef.current) {
 
             // where the list has room across of its own, the cross axis stays the gesture's and the record follows it
@@ -1267,7 +1275,7 @@ const Viewport = (props) =>{
             })
         }
 
-        lastScrollEventTimeRef.current = performance.now()
+        if (!pinnedInPlace) lastScrollEventTimeRef.current = performance.now()
         if (!isScrollingMode) {
             immediateIsScrollingRef.current = true
             setIsScrollingMode(true)
