@@ -1244,7 +1244,9 @@ const Viewport = (props) =>{
 
         } else {
 
-            const unheard = isScrollUnheard()
+            const
+                unheard = isScrollUnheard(),
+                before = (orientationRef.current == 'vertical') ? scrollTopRef.current : scrollLeftRef.current
 
             scrollTopRef.current = target.scrollTop
             scrollLeftRef.current = target.scrollLeft
@@ -1254,7 +1256,7 @@ const Viewport = (props) =>{
             // from it, or a list held past an end would ask its host again for a reset
             const resetAlone = ownReset && !unheard
 
-            if (!resetAlone) onEndScroll()
+            if (!resetAlone) onEndScroll(before)
 
         }
 

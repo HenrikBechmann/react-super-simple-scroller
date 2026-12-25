@@ -43,8 +43,16 @@
 // activity, so a clock it is told to arm beside a return or a hold is not armed, and a past whose place another
 // activity takes has its clock stopped: the reading that clock was to end in is owed at its end, with the ask the
 // clock carried. A return that was started and is stopped leaves its end owed too, and so does a mark carried with
-// its rows ('carried'). What is owed is taken where the ends are read again ('reread'), and stays owed while scrolling
-// is held, since a held viewport is read by nothing.
+// its rows ('carried'). What is owed is taken where the ends are read again ('reread'). While scrolling is held the
+// held end is read by a reading of its own ('holdRead'), which takes what that end was owed, and the other end is read
+// by nothing: what it is owed stays owed until the hold has ended.
+//
+// A hold is the record's from its first step to its last. It is taken at one place, on one kind of event (a reading in
+// flight that finds the viewport on or past a standing end's mark: 'scrolled', 'arrival'), and it is ended by one
+// list: the tie, a finger landing ('touched'), a pull begun at the held end ('pulled'), a wheel away from it
+// ('wheeled'), a reading of the held end that finds the viewport short of its rows or the hold's clock run out
+// ('holdRead'), and the unmount ('unmounted'). Where the viewport was short of an end's rest (EndFromShort) is kept
+// here for that judgement, and told by one event ('restRead').
 //
 // Rows that take the cell of an end that carries a mark, and rows answered to that end's own ask, leave the leaving
 // owed (leaveOwed). They are told from a fill that is part way through its change to the list, where the viewport is
@@ -80,31 +88,45 @@ export type EndOwed = 'none' | 'reading' | 'ask'
 // with placeholders on: it stands none, and is made on the row at the end
 export type EndFetch = { placeholders: boolean, out: boolean, waiting: boolean }
 
+// Where the scroll that next reaches an end's mark comes from: the viewport was read short of its rest there, or the
+// end was entered in flight, and it has not been read at rest there since. One event writes it ('restRead'), and an
+// end that carries no mark has none
+export type EndFromShort = { head: boolean, tail: boolean }
+
 export type EndMachineState = {
     head: EndRegion, tail: EndRegion, activity: EndActivity,
     stretch: { head: EndStretch, tail: EndStretch }, owed: { head: EndOwed, tail: EndOwed },
-    fetch: { head: EndFetch, tail: EndFetch }, leaveOwed: boolean,
+    fetch: { head: EndFetch, tail: EndFetch }, leaveOwed: boolean, fromShort: EndFromShort,
 }
 
-// An event carries what its site has read and the record cannot know: a mark, a reason, whether input is recent,
-// whether a finger is down. Two events are told in parts, because the scroller reads their parts in separate places.
+// An event carries what its site has read and the record cannot know: a mark, a reason, whether a finger is down.
+// Two events are told in parts, because the scroller reads their parts in separate places.
 // 'scrolled' is a reading of the viewport against an end's mark: whether it stands past the mark and the gesture's
 // clock is running ('clock'), the elastic stretch ('stretch'), what a stretch left at an end going as the other end's
-// gap opens ('closed'), or an arrival that holds the scrolling at a fixed end ('arrival'). 'gestureEnded' is the
-// clock running out ('clock', which asks an open end again and decides the return) and the return starting, with
-// the place the axis rests at ('return'). 'input' is a slide folded into what follows it, and 'returned' a slide that
-// has finished. The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends read
-// again, each against its mark: it takes what the ends are owed. 'fetch' carries the one fact of an end's fetch that
-// has changed. 'left' is the leaving made at a fill's end: it takes what the fill's tells left owed of it.
+// gap opens ('closed'), or a reading in flight that finds the viewport on or past the mark ('arrival'), with whether
+// it is the end's entry, made while the scroll that brought the viewport there is still arriving (entered), whether
+// a finger is down, and whether the end is one the host has closed and that rests apart from the other (closed): the
+// record judges from it whether scrolling is held. 'gestureEnded' is the clock running out ('clock', which asks an
+// open end again and decides the return) and the return starting, with the place the axis rests at ('return'). 'input'
+// is a slide folded into what follows it, and 'returned' a slide that has finished. The clock's reading tells whether
+// the clock it arms carries an ask (ask). 'reread' is both ends read again, each against its mark: it takes what the
+// ends are owed. 'fetch' carries the one fact of an end's fetch that has changed. 'left' is the leaving made at a
+// fill's end: it takes what the fill's tells left owed of it.
 // 'refetched' is the host's own call of its fill, told in parts as well: the call ('called'), and the call's task
-// ending with nothing asked at an end it asks ('unasked').
+// ending with nothing asked at an end it asks ('unasked'). 'restRead' is a reading of where the viewport stands
+// against an end's rest: short of it or not, and whether the reading is a scroll event's (moving), which adds to what
+// was read and takes nothing back. Nobody tells the record that a hold is over. It is told what happened, and ends the
+// hold itself: a finger has landed on the list ('touched'), a wheel that begins a gesture was taken at an end
+// ('pulled'), a wheel has gone along the axis toward an end ('wheeled'), the held end was read under its hold, with
+// whether the viewport is short of that end's rows ('holdRead': the reading that end was owed, or the hold's clock's,
+// with whether it found no input in its window), the scroller is going ('unmounted').
 export type EndEvent =
     | { type: 'runEnded', end: End, reason: EndReason }
-    | { type: 'arrived', end: End, mark: number, enters: boolean, inputRecent: boolean, finger: boolean }
+    | { type: 'arrived', end: End, mark: number, enters: boolean }
     | { type: 'scrolled', end: End, read: 'clock', mark: number, past: boolean, armed: boolean, ask: boolean }
     | { type: 'scrolled', end: End, read: 'stretch', travel: number, drawn: number, short: boolean }
     | { type: 'scrolled', end: End, read: 'closed' }
-    | { type: 'scrolled', end: End, read: 'arrival' }
+    | { type: 'scrolled', end: End, read: 'arrival', entered: boolean, finger: boolean, closed: boolean }
     | { type: 'input' }
     | { type: 'gestureEnded', end: End, part: 'clock', ask: boolean, finger: boolean }
     | { type: 'gestureEnded', end: End, part: 'return', target: number }
@@ -113,7 +135,13 @@ export type EndEvent =
     | { type: 'refetched', end: End, part: 'called' | 'unasked' }
     | { type: 'fetch', end: End, placeholders?: boolean, out?: boolean, waiting?: boolean }
     | { type: 'returned' }
-    | { type: 'holdReleased' }
+    | { type: 'restRead', end: End, short: boolean, moving: boolean }
+    | { type: 'touched' }
+    | { type: 'pulled', end: End }
+    | { type: 'wheeled', toward: End }
+    | { type: 'holdRead', read: 'owed', short: boolean }
+    | { type: 'holdRead', read: 'clock', short: boolean, quiet: boolean }
+    | { type: 'unmounted' }
     | { type: 'resized', end: End, mark: number }
     | { type: 'measured', end: End, mark: number }
     | { type: 'shifted', delta: number }
@@ -131,9 +159,11 @@ const NOTHING_OWED: EndMachineState['owed'] = { head: 'none', tail: 'none' }
 
 const NO_FETCH: EndFetch = { placeholders: false, out: false, waiting: false }
 
+const FROM_REST: EndFromShort = { head: false, tail: false }
+
 export const END_MACHINE_INITIAL: EndMachineState = {
     head: AWAY, tail: AWAY, activity: IDLE, stretch: { head: STILL, tail: STILL }, owed: NOTHING_OWED,
-    fetch: { head: NO_FETCH, tail: NO_FETCH }, leaveOwed: false,
+    fetch: { head: NO_FETCH, tail: NO_FETCH }, leaveOwed: false, fromShort: FROM_REST,
 }
 
 const ownsActivity = (region: EndRegion) => (region.at == 'standing') || (region.at == 'asking')
@@ -178,7 +208,7 @@ const clockStopped = (activity: EndActivity, end: End, stretch: EndMachineState[
 
 export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMachineState => {
 
-    let { head, tail, activity, stretch, owed, fetch, leaveOwed } = state
+    let { head, tail, activity, stretch, owed, fetch, leaveOwed, fromShort } = state
 
     const
         regionAt = (end: End) => (end == 'head') ? head : tail,
@@ -219,18 +249,16 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         }
 
-        // the viewport is at an end whose data has ended. An entry (enters) takes the hold where input is recent,
-        // unless a finger is down. A hold that stands stays where the input took it, at this end or the other: an
-        // answer is not input, and does not aim the hold again. An end found on a mark it kept takes nothing
+        // the viewport is at an end whose data has ended: the end stands, on the mark it is found at (enters says
+        // the scroller found the end not its own and read the mark anew). No hold is taken here: an entry made in
+        // flight tells the reading that takes one, as a scroll event does ('arrival')
         case 'arrived': {
 
-            const { end, mark, enters, inputRecent, finger } = event, region = regionAt(end)
+            const { end, mark } = event, region = regionAt(end)
 
             if (region.at == 'away') setRegion(end, { at: 'standing', mark, why: 'end' })
             else if (region.at == 'known') setRegion(end, { at: 'standing', mark, why: region.why })
             else setRegion(end, markedAt(region, mark))
-
-            if (enters && !finger && inputRecent && (activity.at != 'held')) activity = { at: 'held', end }
 
             break
 
@@ -294,8 +322,16 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
                 if (was.travel || was.drawn) stretch = { ...stretch, [end]: { ...was, travel: 0, drawn: 0 } }
 
-            } else if ((activity.at != 'held') || (activity.end != end)) {
+            } else if ((activity.at != 'held') && (regionAt(end).at == 'standing') && !stretch[end].travel && !event.finger &&
+                (event.entered || fromShort[end] || (event.closed && stretch[end].short))) {
 
+                // The one place scrolling comes to be held: a reading in flight has found the viewport on or past the
+                // mark of an end that stands, and the scroll came to the end and did not begin at it. The end was
+                // entered under that scroll (entered), or the viewport has been short of the end's rest since it last
+                // rested there. A hold that stands stays where it was taken, at this end or the other; no hold is
+                // taken while a finger is down, since the scroll is the finger's and not a momentum, nor over a
+                // stretch that has travel, which is a pull. An end the host has closed is also arrived at from the
+                // pixel short of its mark that the stretch's own reading keeps (short)
                 activity = { at: 'held', end }
 
             }
@@ -438,9 +474,67 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         }
 
-        case 'holdReleased': {
+        // where the viewport stands against an end's rest, read at the end's entry, at each rest, and in each scroll
+        // event from where the viewport stood before that event. A reading at rest is what holds from there; a
+        // scroll event's adds to it, so that a scroll in flight that has been short of the mark since its last rest
+        // has come to the end however many events it takes to reach it
+        case 'restRead': {
+
+            const { end, short, moving } = event
+
+            if (!ownsActivity(regionAt(end))) break
+
+            const from = moving ? (fromShort[end] || short) : short
+
+            if (fromShort[end] != from) fromShort = { ...fromShort, [end]: from }
+
+            break
+
+        }
+
+        // What ends a hold is this list, and the tie below (its end no longer stands). A finger has landed on the
+        // list: the list is the finger's from that event
+        case 'touched':
+        // the scroller is going, and nothing of a hold is left behind it
+        case 'unmounted': {
 
             if (activity.at == 'held') activity = IDLE
+
+            break
+
+        }
+
+        // a wheel that begins a gesture was taken at the held end: a new pull under the hold is heard at once
+        case 'pulled': {
+
+            if ((activity.at == 'held') && (activity.end == event.end)) activity = IDLE
+
+            break
+
+        }
+
+        // a wheel along the axis: one that goes away from the held end ends the hold, offered or not. One toward
+        // the held end cannot be told from momentum, and is what the hold is for
+        case 'wheeled': {
+
+            if ((activity.at == 'held') && (activity.end != event.toward)) activity = IDLE
+
+            break
+
+        }
+
+        // The held end has been read under its hold: the reading it was owed (a mark that was carried with its rows
+        // leaves one), and the hold's clock. A viewport short of the end's rows has rows to scroll into, and a
+        // clock's reading that found no input and no scroll event in its window has no momentum left to hold: either
+        // ends the hold. Otherwise the hold stands. The owed reading is taken by its own reading and not by the
+        // clock's; a reading owed with an ask is a stopped pull's, and stays owed until the hold has ended. What the
+        // other end is owed stays owed: nothing read it
+        case 'holdRead': {
+
+            if (activity.at != 'held') break
+
+            if (event.short || ((event.read == 'clock') && event.quiet)) activity = IDLE
+            else if ((event.read == 'owed') && (owed[activity.end] == 'reading')) owed = { ...owed, [activity.end]: 'none' }
 
             break
 
@@ -496,8 +590,9 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
         }
 
-        // both ends are read again, and what they were owed is taken with that. Not while scrolling is held: a held
-        // viewport is read by nothing, so what is owed stays owed until the hold has ended
+        // both ends are read again, and what they were owed is taken with that. Not while scrolling is held: the
+        // held end has a reading of its own ('holdRead') and the other end is read by nothing, so what this would
+        // take stays owed until the hold has ended
         case 'reread': {
 
             if ((activity.at != 'held') && ((owed.head != 'none') || (owed.tail != 'none'))) owed = NOTHING_OWED
@@ -509,6 +604,11 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
     }
 
     activity = tieActivity(head, tail, activity)
+
+    // an end that carries no mark has no rest to have been short of
+    if ((fromShort.head && !ownsActivity(head)) || (fromShort.tail && !ownsActivity(tail))) {
+        fromShort = { head: fromShort.head && ownsActivity(head), tail: fromShort.tail && ownsActivity(tail) }
+    }
 
     // a stretch goes with the activity that carried it. Where its end no longer owns it, nothing is left there. Where
     // another activity took its place the end is to be read again, and is as short of its mark as it was until then:
@@ -545,9 +645,10 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
         !((activity.at == 'past') && (activity.end == event.end) && activity.clock)) owe(event.end, event.ask)
 
     if ((head === state.head) && (tail === state.tail) && (activity === state.activity) && (stretch === state.stretch) &&
-        (owed === state.owed) && (fetch === state.fetch) && (leaveOwed === state.leaveOwed)) return state
+        (owed === state.owed) && (fetch === state.fetch) && (leaveOwed === state.leaveOwed) &&
+        (fromShort === state.fromShort)) return state
 
-    return { head, tail, activity, stretch, owed, fetch, leaveOwed }
+    return { head, tail, activity, stretch, owed, fetch, leaveOwed, fromShort }
 
 }
 
@@ -577,7 +678,10 @@ export const endsStoodDown = (before: EndMachineState, after: EndMachineState): 
 // kept there was measured before those rows, and goes at the one place the record is told. An end stood down is
 // handed over before those (endsStoodDown). And before any of them, where the step changes whether an end takes the
 // user's input, the input follower is called: the scroller changes how the viewport hears that input there, in the
-// task that moved the record, so no input is heard in between as the record no longer has it
+// task that moved the record, so no input is heard in between as the record no longer has it. Last, where the step
+// changes which end scrolling is held at, or whether it is held, the hold's follower is called: what a hold does to
+// the viewport is a projection of the record, begun and undone in the step that takes the hold and the step that
+// ends it, whatever ended it
 export const createEndMachine = () => {
 
     let state = END_MACHINE_INITIAL
@@ -585,6 +689,7 @@ export const createEndMachine = () => {
     let follower: ((ended: EndActivity, taken: boolean) => void) | null = null
     let rowsFollower: ((end: End) => void) | null = null
     let standDownFollower: ((end: End) => void) | null = null
+    let holdFollower: (() => void) | null = null
 
     return {
         tell: (event: EndEvent) => {
@@ -593,24 +698,32 @@ export const createEndMachine = () => {
 
             state = stepEndMachine(state, event)
 
+            const after = state
+
             if (inputFollower && (anEndTakesInput(before) != anEndTakesInput(state))) inputFollower()
 
             if (standDownFollower) endsStoodDown(before, state).forEach(standDownFollower)
 
             if (rowsFollower && (event.type == 'invalidated') && (event.cause == 'rows')) rowsFollower(event.end)
 
-            if (!follower || (activity.at == 'idle')) return
+            if (follower && (activity.at != 'idle')) {
 
-            if (tieActivity(state.head, state.tail, activity).at == 'idle') follower(activity, false)
-            else if (takesThePlaceOf(state.activity, activity)) follower(activity, true)
+                if (tieActivity(state.head, state.tail, activity).at == 'idle') follower(activity, false)
+                else if (takesThePlaceOf(state.activity, activity)) follower(activity, true)
+
+            }
+
+            if (holdFollower && (endHeld(before) != endHeld(after))) holdFollower()
 
         },
         read: () => state,
-        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void) => {
+        follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void,
+            hold: () => void) => {
             follower = fn
             rowsFollower = rows
             standDownFollower = stoodDown
             inputFollower = input
+            holdFollower = hold
         },
     }
 
@@ -664,6 +777,9 @@ export const endStretchAt = (state: EndMachineState, end: End): EndStretch => st
 
 export const isEndHeld = (state: EndMachineState, end: End) => (state.activity.at == 'held') && (state.activity.end == end)
 
+// the end scrolling is held at: one viewport has one hold
+export const endHeld = (state: EndMachineState): End | null => (state.activity.at == 'held') ? state.activity.end : null
+
 // a slide of the axis is bringing an end's content back to its mark: one that has started. A return that is decided
 // and not started is no slide yet
 export const isEndSliding = (state: EndMachineState, end: End) =>
@@ -678,6 +794,9 @@ export const isIdle = (state: EndMachineState) => state.activity.at == 'idle'
 
 // a reading of the viewport is owed at an end, the head's or the tail's
 export const isReadingOwed = (state: EndMachineState) => (state.owed.head != 'none') || (state.owed.tail != 'none')
+
+// a reading is owed at this end
+export const isReadingOwedAt = (state: EndMachineState, end: End) => state.owed[end] != 'none'
 
 // the reading owed at an end carries an ask: the ask of the clock that was stopped or refused there
 export const isAskOwed = (state: EndMachineState, end: End) => state.owed[end] == 'ask'

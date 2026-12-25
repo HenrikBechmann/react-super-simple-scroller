@@ -45,6 +45,10 @@ export type EndFetch = {
     out: boolean;
     waiting: boolean;
 };
+export type EndFromShort = {
+    head: boolean;
+    tail: boolean;
+};
 export type EndMachineState = {
     head: EndRegion;
     tail: EndRegion;
@@ -62,6 +66,7 @@ export type EndMachineState = {
         tail: EndFetch;
     };
     leaveOwed: boolean;
+    fromShort: EndFromShort;
 };
 export type EndEvent = {
     type: 'runEnded';
@@ -72,8 +77,6 @@ export type EndEvent = {
     end: End;
     mark: number;
     enters: boolean;
-    inputRecent: boolean;
-    finger: boolean;
 } | {
     type: 'scrolled';
     end: End;
@@ -97,6 +100,9 @@ export type EndEvent = {
     type: 'scrolled';
     end: End;
     read: 'arrival';
+    entered: boolean;
+    finger: boolean;
+    closed: boolean;
 } | {
     type: 'input';
 } | {
@@ -131,7 +137,29 @@ export type EndEvent = {
 } | {
     type: 'returned';
 } | {
-    type: 'holdReleased';
+    type: 'restRead';
+    end: End;
+    short: boolean;
+    moving: boolean;
+} | {
+    type: 'touched';
+} | {
+    type: 'pulled';
+    end: End;
+} | {
+    type: 'wheeled';
+    toward: End;
+} | {
+    type: 'holdRead';
+    read: 'owed';
+    short: boolean;
+} | {
+    type: 'holdRead';
+    read: 'clock';
+    short: boolean;
+    quiet: boolean;
+} | {
+    type: 'unmounted';
 } | {
     type: 'resized';
     end: End;
@@ -158,7 +186,7 @@ export declare const endsStoodDown: (before: EndMachineState, after: EndMachineS
 export declare const createEndMachine: () => {
     tell: (event: EndEvent) => void;
     read: () => EndMachineState;
-    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void) => void;
+    follow: (fn: (ended: EndActivity, taken: boolean) => void, rows: (end: End) => void, stoodDown: (end: End) => void, input: () => void, hold: () => void) => void;
 };
 export declare const isEndKnown: (state: EndMachineState, end: End) => boolean;
 export declare const isEndStanding: (state: EndMachineState, end: End) => boolean;
@@ -170,10 +198,12 @@ export declare const endTakesInput: (state: EndMachineState, end: End) => boolea
 export declare const anEndTakesInput: (state: EndMachineState) => boolean;
 export declare const endStretchAt: (state: EndMachineState, end: End) => EndStretch;
 export declare const isEndHeld: (state: EndMachineState, end: End) => boolean;
+export declare const endHeld: (state: EndMachineState) => End | null;
 export declare const isEndSliding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndClockRunning: (state: EndMachineState, end: End) => boolean;
 export declare const isIdle: (state: EndMachineState) => boolean;
 export declare const isReadingOwed: (state: EndMachineState) => boolean;
+export declare const isReadingOwedAt: (state: EndMachineState, end: End) => boolean;
 export declare const isAskOwed: (state: EndMachineState, end: End) => boolean;
 export declare const isLeaveOwed: (state: EndMachineState) => boolean;
 export declare const isFetchOpen: (state: EndMachineState, end: End) => boolean;

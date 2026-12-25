@@ -59,7 +59,7 @@ declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortM
     evaluateIntersections: any;
     followViewport: (shift?: any) => Promise<void>;
     bringOutrunCradle: () => boolean;
-    onEndScroll: () => void;
+    onEndScroll: (before?: any) => void;
     onEndScrollingModeEnd: (scrollUnheard: any) => void;
     hearEndInput: () => void;
     onEndTouchStart: (event: any) => void;
