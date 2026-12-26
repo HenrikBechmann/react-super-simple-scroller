@@ -1226,21 +1226,22 @@ const Viewport = (props) =>{
         if (immediateStopScrollingRef.current) {
 
             // where the list has room across of its own, the cross axis stays the gesture's and the record follows it
-            if (!holdCrossOpenRef.current) {
+            if (holdCrossOpenRef.current) {
 
-                target.scrollTo(scrollLeftRef.current, scrollTopRef.current)
-
-            } else if (orientationRef.current == 'vertical') {
-
-                scrollLeftRef.current = target.scrollLeft
-                target.scrollTop = scrollTopRef.current
-
-            } else {
-
-                scrollTopRef.current = target.scrollTop
-                target.scrollLeft = scrollLeftRef.current
+                if (orientationRef.current == 'vertical') {
+                    scrollLeftRef.current = target.scrollLeft
+                } else {
+                    scrollTopRef.current = target.scrollTop
+                }
 
             }
+
+            // An axis is put back only where the viewport is off the record. A browser may keep the scroll position
+            // on a coarser grid than it reports it on (Safari with the page zoomed out), and it puts a written
+            // position on the grid place at or under it: writing the place the viewport already reports would move
+            // the list off the seat its hold gave it (useIntersections: seatAtEnd), by up to a pixel
+            if (target.scrollTop !== scrollTopRef.current) target.scrollTop = scrollTopRef.current
+            if (target.scrollLeft !== scrollLeftRef.current) target.scrollLeft = scrollLeftRef.current
 
         } else {
 

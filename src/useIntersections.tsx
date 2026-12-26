@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from 'react'
 
 import { reportError, errorMessage } from './utilities'
 import { isPlaceholderID } from './placeholders'
-import { isEndStanding, isEndAsking, endAskedBy, endMarkAt, endTakesInput, anEndTakesInput, isEndHeld, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen, isLeaveOwed, endHeld, isReadingOwedAt } from './endMachine'
+import { isEndStanding, isEndAsking, endAskedBy, endMarkAt, endTakesInput, anEndTakesInput, isEndHeld, isEndActive, isEndSliding, isIdle, isEndClockRunning, endStretchAt, isReadingOwed, isAskOwed, isFetchOpen, isLeaveOwed, endHeld, isReadingOwedAt } from './endMachine'
 
 // The end state (below) rests the viewport's edge this far past the content's edge at the tail in variable layout, so
 // that the rows' own settling there (a late image, a reflow) is absorbed in the room rather than moving the list;
@@ -627,34 +627,35 @@ const useIntersections = ({
 
     }
 
-    // Where a hold keeps the viewport has one writer. The mark is the one the record holds for the end, which the
-    // reading that took the hold, or the one made under it (readHeldEnd), has just measured. A viewport on that
-    // mark or past it has the axis put where the content's edge is on the mark under it, as a return leaves it: a
-    // pull that begins under the hold is measured from the mark, and is taken from no pixel short of it
-    // (takeEndInput). So has a viewport within the pixels of its rest there (isShortOfRest), at the tail and at a
-    // fixed head. An open head keeps the pixel its rest leaves before the first row (forwardEdgeAtHeadRest), and a
-    // viewport further short is kept where it is. An axis that is on its seat already is not written. The record
-    // of the scroll position is then read from the viewport, since that record is what the pin puts back
-    // (onViewportScroll) and the last scroll event may have written it before the viewport came to stand here
-    const seatHold = (end) => {
+    // An end's seat is the axis on the whole pixel that puts the content's edge on the end's mark under the viewport,
+    // or less than a pixel inside it, as a return leaves it (slideToEndMark). It has one writer for a viewport that
+    // is not brought there by a return. A viewport at the end (not short of its rest there: isShortOfRest), at
+    // either end and whether or not the end is fixed, is given the seat by the axis and is not scrolled; one that
+    // is further short is left where it is. An axis that is on its seat already is not written
+    const seatAtEnd = (end, mark) => {
+
+        const { isH, axis, viewportEdge, axisAt } = endGeometry(end)
+
+        if (isShortOfRest(viewportEdge - mark)) return
 
         const
-            mark = declaredMark(end),
-            { isH, axis, viewportEdge, axisAt } = endGeometry(end),
-            past = viewportEdge - mark
+            rest = axisAt(mark),
+            seat = (end == 'tail') ? Math.ceil(rest) : Math.floor(rest)
 
-        if ((past >= 0) || (!isShortOfRest(past) && ((end == 'tail') || isEndFixed(end)))) {
+        if (seat == axis) return
 
-            const
-                rest = axisAt(mark),
-                seat = (end == 'tail') ? Math.ceil(rest) : Math.floor(rest)
+        setAxisPosition(isH ? seat : 0, isH ? 0 : seat)
 
-            if (seat != axis) {
-                setAxisPosition(isH ? seat : 0, isH ? 0 : seat)
-                readEndElastic(end)
-            }
+    }
 
-        }
+    // Where a hold keeps the viewport: on the end's seat (seatAtEnd), so a pull that begins under the hold is
+    // measured from the mark (takeEndInput). The mark is the one the record holds for the end, which the reading
+    // that took the hold, or the one made under it (readHeldEnd), has just measured. The record of the scroll
+    // position is then read from the viewport, since that record is what the pin puts back (onViewportScroll)
+    // and the last scroll event may have written it before the viewport came to stand here
+    const seatHold = (end) => {
+
+        seatAtEnd(end, declaredMark(end))
 
         scrollTopRef.current = viewportRef.current.scrollTop
         scrollLeftRef.current = viewportRef.current.scrollLeft
@@ -708,7 +709,10 @@ const useIntersections = ({
     // The hold's follower (endMachine: createEndMachine). The record calls it in each step that changes whether
     // scrolling is held, or at which end, after the record is assigned. What stands on the viewport for an end the
     // record no longer holds is taken off, and what the record now holds is put on: the record is read as it is
-    // now, so a call made twice for one step does nothing the second time. This is the one caller of both
+    // now, so a call made twice for one step does nothing the second time. This is the one caller of both. Where a
+    // hold has ended and none is put on, the list is at rest where the hold kept it, whatever ended the hold, and
+    // where each end rests is read (readEndRests): a finger or a wheel can end a hold long before the scrolling
+    // mode ends, and the scroll that comes next is judged by where it began
     const followHold = () => {
 
         const
@@ -719,6 +723,7 @@ const useIntersections = ({
 
         if (hold.end) releaseHold()
         if (end) holdScrolling(end)
+        else readEndRests()
 
     }
 
@@ -775,7 +780,6 @@ const useIntersections = ({
         }
 
         rereadEndsIfOwed()
-        readEndRests()
         readEndsAtRest()
 
     }
@@ -785,7 +789,9 @@ const useIntersections = ({
     // drains (readEndsAtDrain), and does not wait for the hold's clock. The mark is measured from nothing, so that
     // it stands on the rows' edge as the fill left it. Rows that have grown out from under the viewport end the
     // hold in that step (isHoldShortOfItsRows), and the viewport is read as it is where any hold runs out. Rows
-    // that shrank leave the viewport past the mark with the scroll closed. That hold stands: it is seated on the
+    // the fill carried took the viewport with them (carryEndMarks): this reading finds the content on its mark.
+    // Rows that became smaller where they stand had left the mark further out than they end, and the mark
+    // measured here leaves the viewport past it with the scroll closed. That hold stands: it is seated on the
     // mark again (seatHold), and the content is brought to it by a slide, as a return brings it, under the hold.
     // The host is asked nothing, no stretch is drawn, no end indicator is shown and the record names no return;
     // the input the hold absorbs leaves the slide to run (yieldBringBack), and the hold ends as any other does. A
@@ -799,7 +805,6 @@ const useIntersections = ({
 
         if (!isScrollingHeld()) {
             rereadEndsIfOwed()
-            readEndRests()
             readEndsAtRest()
             return
         }
@@ -936,6 +941,9 @@ const useIntersections = ({
     // a slide of the axis is bringing the end's content back to its mark, as the declared end state has it
     const endSlidesBack = (end) => isEndSliding(readEnd(), end)
 
+    // what is under way is this end's own: a gesture's clock or a stretch there, a return to its mark, or a hold
+    const activityIsAt = (end) => isEndActive(readEnd(), end)
+
     // scrolling is held, at whichever end: one viewport has one hold
     const isScrollingHeld = () => isEndHeld(readEnd(), 'head') || isEndHeld(readEnd(), 'tail')
 
@@ -1027,23 +1035,19 @@ const useIntersections = ({
 
     }
 
-    // The viewport's forward edge, from the axis, with its leading edge at the head's rest. The head's repositioning
-    // rests the viewport a pixel short of the first row's edge (as isViewportAtEnd reads it). A fixed head rests on
-    // that edge, its mark, with the axis on the whole pixel at the edge or before it: its seat (enterEndState). The
-    // forward edge is read from that seat, so it holds the part of a pixel the seat is short of the rest, and a list
-    // that fits its viewport with both ends fixed has one seat, the head's: the tail's arrival, its return and its
+    // The viewport's forward edge, from the axis, with its leading edge at the head's rest. A head that stands rests
+    // on its first row's edge, its mark, with the axis on the whole pixel at the edge or before it: its seat
+    // (enterEndState), which gives up the pixel the head's repositioning leaves before the first row. The forward
+    // edge is read from that seat, so it holds the part of a pixel the seat is short of the rest, and a list that
+    // fits its viewport with both ends fixed has one seat, the head's: the tail's arrival, its return and its
     // settle read it back from the tail's mark and compute none of their own. It is written as the viewport's edge
     // is read (endGeometry), so on that seat the tail's edge is on its mark exactly. One definition, for the tail's
     // floor (endMark) and its wait for the head (tailWaitsForHead)
     const forwardEdgeAtHeadRest = (viewportDim) => {
 
-        const rowsEdge = rowsEdgeAt('head')
-
-        if (!isEndFixed('head')) return 1 - rowsEdge + viewportDim
-
         const { axisAt } = endGeometry('head')
 
-        return axisAt(viewportDim) - Math.floor(axisAt(rowsEdge))
+        return axisAt(viewportDim) - Math.floor(axisAt(rowsEdgeAt('head')))
 
     }
 
@@ -1062,13 +1066,22 @@ const useIntersections = ({
     const endMark = (end, fresh) => {
 
         const
-            { viewportEdge, viewportDim } = endGeometry(end),
-            rowsEdge = rowsEdgeAt(end),
-            headStands = (end == 'tail') && (endStands('head') || isQuietAt('backward')),
-            floor = Math.max(rowsEdge + endSlack(end), headStands ? forwardEdgeAtHeadRest(viewportDim) : 0),
+            { viewportEdge } = endGeometry(end),
+            floor = endFloor(end),
             previous = fresh ? null : declaredMark(end)
 
-        return (viewportEdge < rowsEdge) ? floor : Math.max(previous ?? floor, floor)
+        return (viewportEdge < rowsEdgeAt(end)) ? floor : Math.max(previous ?? floor, floor)
+
+    }
+
+    // what an end's rows call for, with no room kept: the least its mark can be
+    const endFloor = (end) => {
+
+        const
+            { viewportDim } = endGeometry(end),
+            headStands = (end == 'tail') && (endStands('head') || isQuietAt('backward'))
+
+        return Math.max(rowsEdgeAt(end) + endSlack(end), headStands ? forwardEdgeAtHeadRest(viewportDim) : 0)
 
     }
 
@@ -1111,20 +1124,33 @@ const useIntersections = ({
     // Placeholder cells taken out from between an end's rows and the axis bring those rows nearer the axis by what
     // was taken, and a mark held at that end goes with them, as it goes with the axis under a shift. The rows' edge
     // is read here before the cells go, at each end the declared end state holds a mark at, and what is handed back
-    // reads it again once they have gone and tells how far it moved. The viewport is not read against the mark here:
-    // the fill is part way through its change to the list. Where the mark moved the record holds that reading as owed
-    // (endMachine: carried), and the queue's drain takes it (readEndsAtDrain), or a reading of the ends before it
+    // reads it again once they have gone and tells how far it moved. A viewport that stood at the end before they
+    // went (not short of its rest there: isShortOfRest) is kept where it stood against the mark: the axis goes with
+    // the rows by what they moved, so what the viewport shows of that end's rows stays where it was, a list at rest
+    // there is on its mark still, and a stretch drawn there is drawn as it was. A viewport short of the end is not
+    // read against the mark here: the fill is part way through its change to the list. An end scrolling is held at
+    // is kept as any other is: the rows stay where they are under the hold, and the hold's own reading finds the
+    // content on its mark and slides nothing (readHeldEnd). Where the mark moved the record holds that reading as
+    // owed (endMachine: carried), and the queue's drain takes it (readEndsAtDrain), or a reading of the ends before
+    // it
     const carryEndMarks = () => {
 
-        const held = ['head', 'tail']
-            .filter((end) => declaredMark(end) !== null)
-            .map((end) => ({end, edge: rowsEdgeAt(end)}))
+        const marked = ['head', 'tail']
+            .map((end) => ({end, mark: declaredMark(end)}))
+            .filter(({mark}) => mark !== null)
+            .map(({end, mark}) => ({end, edge: rowsEdgeAt(end), atEnd: !isShortOfRest(endGeometry(end).viewportEdge - mark)}))
 
-        return () => held.forEach(({end, edge}) => {
+        return () => marked.forEach(({end, edge, atEnd}) => {
 
             const by = rowsEdgeAt(end) - edge
 
             tellEnd({type: 'carried', end, by})
+
+            if (!by || !atEnd) return
+
+            const { isH, axis } = endGeometry(end), kept = (end == 'tail') ? axis - by : axis + by
+
+            setAxisPosition(isH ? kept : 0, isH ? 0 : kept)
 
         })
 
@@ -1236,12 +1262,14 @@ const useIntersections = ({
     // of the hand for as long as it stood. An answer at an end the declared end state has already, standing or asked,
     // arrives on the mark that state holds and reads the viewport against it: one still past the mark is returned to
     // it.
-    // A fixed head rests on its mark. The mount and the head's repositioning rest the viewport a pixel short of the
-    // first row (isViewportAtEnd), which keeps the head's triggers before the viewport while the head may still
-    // bring rows. From the entry they are not consulted, and a pull is taken from the mark and from no pixel short
-    // of it (takeEndInput), so the pixel is given up here: the axis is put under the viewport, as an arrival seats
-    // it (drawEndElastic), and the viewport is not scrolled. The content moves by that pixel, once. A viewport that
-    // is further from the mark has scrolled there, is left where it is, and arrives. The tail has no such pixel.
+    // An end that stands rests on its mark. The mount and the head's repositioning rest the viewport a pixel short
+    // of the first row (isViewportAtEnd), which keeps the head's triggers before the viewport while the head may
+    // still bring rows, and at either end a viewport may come to rest between pixels, or be put by its browser on a
+    // coarser grid than the mark is read on. From the entry the triggers are not consulted, and what the viewport is
+    // short of the mark by is given up here wherever it is at the end (not short of its rest there: isShortOfRest),
+    // whether or not the end is fixed: the axis is put under the viewport (seatAtEnd), and the viewport is not
+    // scrolled. The content moves by that, less than two pixels, once. A viewport that is further from the mark has
+    // scrolled there, is left where it is, and arrives.
     // An entry where the viewport has come to rest (atRest, readEndsAsReported) takes no hold: nothing is arriving to
     // hold, though the scrolling that brought the viewport may still read as recent. The entry reads where the
     // scroll that next crosses the mark comes from, and tells the record (restRead; endMachine: fromShort). In the
@@ -1271,14 +1299,7 @@ const useIntersections = ({
 
         snapToEndMark(end, mark, onlyIfPast)
 
-        if ((end == 'head') && isEndFixed(end) && isViewportAtEnd(end) && (endGeometry(end).viewportEdge < mark)) {
-
-            const { isH, axisAt } = endGeometry(end), seat = Math.floor(axisAt(mark))
-
-            setAxisPosition(isH ? seat : 0, isH ? 0 : seat)
-            readEndElastic(end)
-
-        }
+        seatAtEnd(end, mark)
 
         tellEnd({type: 'restRead', end, short: (!atRest && immediateIsScrollingRef.current) || isShortOfRest(endGeometry(end).viewportEdge - mark), moving: false})
 
@@ -1349,6 +1370,23 @@ const useIntersections = ({
 
     }
 
+    // A list at rest at an end that stands, whose mark has been read again under it, is left on the end's seat
+    // (seatAtEnd) where the viewport is on the mark or inside it. Past the mark the return brings it back
+    // (readViewportAtEnd), and in the scrolling mode the list is not at rest: where that mode ends is where the user
+    // left it. A mark kept further out than its rows call for (endFloor) is room the viewport had shown, after its
+    // rows or the viewport shrank: the list is not taken back into it, so a settle leaves the viewport no further
+    // past its rows than it found it, and a list that fits its viewport stays at its head. The host is asked
+    // nothing, nothing is drawn, and the record names no activity
+    const settleAtEnd = (end) => {
+
+        const mark = declaredMark(end)
+
+        if (immediateIsScrollingRef.current || (endGeometry(end).viewportEdge > mark) || (mark > endFloor(end))) return
+
+        seatAtEnd(end, mark)
+
+    }
+
     // The return of a viewport past a mark without an ask is a task of the queue, like every other act on the list:
     // a re-ask or an answer waiting its turn ahead of it goes first, and the reading is taken again as the task runs,
     // against the list as it stands then
@@ -1398,9 +1436,12 @@ const useIntersections = ({
     // its mark, and no scroll says so. After a re-band (the cells per band changed) the rows at each end are other
     // rows: each mark that is held is measured again from its rows' edge, never carried across (remeasureHeldMark); the
     // head first, as the tail's floor reads it. Each standing end is then read. A viewport past a mark comes back by
-    // the return a gesture's end takes; one short of its mark stays where the resize left it. The elastic's numbers
-    // are read where the resize left the viewport, before either: the scroll that follows is measured from there, and
-    // one from short of the mark arrives at it
+    // the return a gesture's end takes; one at the end is left on its seat (settleAtEnd), and one short of its rest
+    // there stays where the resize left it. The elastic's numbers are read where the resize left the viewport,
+    // before either, and where the viewport is at rest the record is told where (readEndRests): a viewport that
+    // grew onto a mark it rested short of is at rest at its end, and the scroll that next crosses that mark begins
+    // there. Under a scroll nothing is at rest and nothing is told: that scroll came from where the last reading
+    // found it, and the mode's end reads the rest
     const readEndsAfterResize = (rebanded) => {
 
         if (!viewportRef.current) return
@@ -1418,8 +1459,11 @@ const useIntersections = ({
             if ((end == 'tail') && tailWaitsForHead()) continue
 
             readViewportAtEnd(end, false, true)
+            settleAtEnd(end)
 
         }
+
+        if (!immediateIsScrollingRef.current) readEndRests()
 
         readEndIndicators()
 
@@ -1497,16 +1541,19 @@ const useIntersections = ({
     }
 
     // The viewport is short of its rest at an end where its edge is two pixels or more short of the end's mark: an
-    // end rests on its mark or, an open head, a pixel short of it (forwardEdgeAtHeadRest), and the axis is seated
-    // within a pixel. What is nearer than that is at the end
+    // end rests on its mark, the axis is seated within a pixel of that, and a browser may report the scroll position
+    // up to a pixel from where it keeps it. What is nearer than that is at the end. This is the one reading of it:
+    // a pull is taken from there (takeEndInput, stretchEnd), a scroll that crosses the mark from there began at the
+    // end (readEndRests, drawEndElastic), a list is seated from there (seatAtEnd), and a viewport there goes with
+    // its rows where a mark is carried with them (carryEndMarks)
     const isShortOfRest = (past) => past <= -2
 
     // Where the scrolling has ended the viewport is at rest, and so it is where a return has put the list on a mark
-    // (slideToEndMark) and where a hold has run out (releaseHoldAtRest), though the scrolling that came there may
-    // not have ended: each end the state holds reads where, and tells the record (restRead). The scroll that next
-    // crosses its mark begins at the end, or comes to it (endMachine: fromShort). A list that fits its viewport is
-    // short of one end while it is pulled past the other, and the return there brings it to the rest of both. A
-    // hold's timer can run out after the viewport is gone: nothing is read then
+    // (slideToEndMark) and where a hold has ended, whatever ended it (followHold), though the scrolling that came
+    // there may not have ended: each end the state holds reads where, and tells the record (restRead). The scroll
+    // that next crosses its mark begins at the end, or comes to it (endMachine: fromShort). A list that fits its
+    // viewport is short of one end while it is pulled past the other, and the return there brings it to the rest
+    // of both. A hold can end after the viewport is gone: nothing is read then
     const readEndRests = () => {
 
         if (!viewportRef.current) return
@@ -1524,13 +1571,12 @@ const useIntersections = ({
     // A reading in flight has the viewport at an end that stands, on its mark or past it: the record is told, and
     // takes a hold there or does not (endMachine: the one place scrolling comes to be held). Two readings are made
     // so: a scroll event that carries the viewport past the mark (drawEndElastic), and the entry of an end under a
-    // scroll (enterEndState). What the record cannot read is told with it: whether a finger is down, and whether
-    // the end is one the host has fixed whose rest is not the other end's too. What a hold does to the viewport
-    // follows the record inside the tell (followHold), so the reading comes back as whether scrolling is held at
-    // this end
+    // scroll (enterEndState). What the record cannot read is told with it: whether a finger is down. What a hold
+    // does to the viewport follows the record inside the tell (followHold), so the reading comes back as whether
+    // scrolling is held at this end
     const readArrival = (end, entered) => {
 
-        tellEnd({type: 'scrolled', end, read: 'arrival', entered, finger: endStateRef.current.touches.size > 0, closed: isEndFixed(end) && !restsAreOne()})
+        tellEnd({type: 'scrolled', end, read: 'arrival', entered, finger: endStateRef.current.touches.size > 0})
 
         return isEndHeld(readEnd(), end)
 
@@ -1540,20 +1586,16 @@ const useIntersections = ({
     // that begins at rest on the mark, within the pixel the axis is seated on, and every scroll after it for as long
     // as the pull stands (travel). So is every scroll made past the mark with a finger down: it is the finger's
     // travel, and nothing arrives under a finger. Any other scroll that carries the viewport past the mark arrives
-    // there, as a scroll arrives at an end whose answer comes back empty: one in flight, and one that came from a
-    // pixel or more short of the mark (short, the reading the last scroll left; not where the two rests are one,
-    // since a viewport short of one mark there is out past the other, and has come from nowhere inside the list).
-    // A scroll arrives at any end that stands, fixed by the host or open, where it has come to the end from short
-    // of its rest (endMachine: fromShort), however long after the last input its event is heard: the record judges
-    // it (readArrival) from what each reading of the rest told it, and no clock is read. Where the two rests are
-    // one this is the whole of it: a scroll that comes back across the rest from two pixels or more out past the
-    // other end has come from short of this one, and arrives. Each scroll event tells where the viewport stood
-    // before it (before, the record of the scroll position as the event found it), against the mark as it stands
-    // now: a viewport that rows left short of its rest with no event, by growing under it, is read short by the
-    // event that next moves it. One that began with the viewport at rest at the end is a pull however slowly it
-    // begins, though its first event does no more than close the pixel an open head rests short of its mark and
-    // leaves no travel behind it. The reading by short is a fixed end's alone: an open end is asked by a scroll
-    // that crosses its mark out of rest.
+    // there, as a scroll arrives at an end whose answer comes back empty, where it has come to the end from short
+    // of its rest (endMachine: fromShort): at any end that stands, fixed by the host or open, however long after
+    // the last input its event is heard. The record judges it (readArrival) from what each reading of the rest
+    // told it, and no clock is read. Where the two rests are one, a scroll that comes back across the rest from
+    // two pixels or more out past the other end has come from short of this one, and arrives. Each scroll event
+    // tells where the viewport stood before it (before, the record of the scroll position as the event found it),
+    // against the mark as it stands now: a viewport that rows left short of its rest with no event, by growing
+    // under it, is read short by the event that next moves it. One that began with the viewport at rest at the
+    // end is a pull however slowly it begins, though its first event does no more than close what the rest was
+    // inside the mark and leaves no travel behind it.
     // The scroll is held, which puts the axis where the content's edge is on the mark under the viewport, as the
     // return leaves it (seatHold), and the clock an earlier reading left at that end is ended: a momentum is the
     // compositor's, and a write of the axis in its scroll events is a frame behind it. Past the mark the scroll
@@ -1577,7 +1619,7 @@ const useIntersections = ({
     const drawEndElastic = (end, before = null) => {
 
         if (isEndFixed(end) ? !insideEndState(end) : !endOwnsActivity(end)) {
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0})
             return
         }
 
@@ -1603,7 +1645,7 @@ const useIntersections = ({
         if (gap > 0) closeOtherEnd(end)
 
         if (held || (moved <= 0)) {
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, cap), drawn: gap, short: past <= -1})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, cap), drawn: gap})
             if (insideEndState(end) && !gap && !Number.isInteger(axis)) settleAxisAtEnd(end)
             return
         }
@@ -1625,7 +1667,7 @@ const useIntersections = ({
 
         setAxisPosition(isH ? position : 0, isH ? 0 : position)
 
-        tellEnd({type: 'scrolled', end, read: 'stretch', travel, drawn: gap - along, short: stretch.short})
+        tellEnd({type: 'scrolled', end, read: 'stretch', travel, drawn: gap - along})
 
     }
 
@@ -1635,7 +1677,7 @@ const useIntersections = ({
     const readEndElastic = (end) => {
 
         if (isEndFixed(end) ? !insideEndState(end) : !endOwnsActivity(end)) {
-            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0, short: false})
+            tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0})
             return
         }
 
@@ -1646,7 +1688,7 @@ const useIntersections = ({
 
         if (gap > 0) closeOtherEnd(end)
 
-        tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, endElasticCap(viewportDim)), drawn: gap, short: past <= -1})
+        tellEnd({type: 'scrolled', end, read: 'stretch', travel: elasticTravelAt(gap, endElasticCap(viewportDim)), drawn: gap})
 
     }
 
@@ -1728,18 +1770,23 @@ const useIntersections = ({
     // is the scroller's, taken before the browser scrolls for it: the browser's own answer to a scroll past the mark
     // is one the elastic can only follow, a frame behind (the scroll is drawn, then the axis is moved under it).
     // Taken, the input moves the transform alone (stretchEnd), and the scroll position stays where it is. It is read
-    // at the moment of the input: the end takes input, the viewport's edge is at the mark (within the pixel the axis
-    // rests on) and the input goes outward along the list, with nothing between its target and the viewport to scroll
-    // instead. While a stretch stands every input is the scroller's, until one goes back past the mark: that one,
-    // and what follows it, is the browser's, which scrolls on from where the content is. An input that cannot be
-    // cancelled and one that arrives while a task has the queue are left to the browser as they were: the list is
-    // never made to wait for a pull. So is one the viewport hears passively (canTakeEndInputRef): the browser
-    // ignores a cancel asked there and scrolls, and a stretch drawn for that input would be drawn beside the
-    // scroll.
+    // at the moment of the input: the end takes input, the viewport is at the end (not short of its rest there:
+    // isShortOfRest, the one reading of that) and the input goes outward along the list, with nothing between its
+    // target and the viewport to scroll instead. While a stretch stands every input is the scroller's, until one
+    // goes back past the mark: that one, and what follows it, is the browser's, which scrolls on from where the
+    // content is. A viewport found past an end's mark is that end's stretch only where the record's activity is
+    // at that end (activityIsAt). Anywhere else a scroll put it there whose event has not come yet: the input is
+    // left to the browser, and the scroll is judged when it is heard, as an arrival where it is one. An input that
+    // cannot be cancelled and one that arrives while a task has the queue are left to the browser as they were:
+    // the list is never made to wait for a pull. So is one the viewport hears passively (canTakeEndInputRef): the
+    // browser ignores a cancel asked there and scrolls, and a stretch drawn for that input would be drawn beside
+    // the scroll.
     // Under a hold the input is the momentum the hold absorbs, and is left to it, but for a wheel that begins a
     // gesture (begins, onEndWheel): a pull made at the held end, where the hold keeps the viewport on the mark. The
     // hold is ended for it (the record is told: pulled) and the pull is taken, in that event. A wheel that begins a
-    // gesture and is not taken (it goes across the list, or something under it scrolls) leaves the hold as it is
+    // gesture and is not taken (it goes across the list, or something under it scrolls) leaves the hold as it is.
+    // Nothing is taken at the other end under a hold: a wheel that goes outward there goes away from the held end
+    // and has ended the hold before it is read here, and the record's activity is not at that end
     const takeEndInput = (event, delta, across, begins = false) => {
 
         if (!canTakeEndInputRef.current) return
@@ -1752,14 +1799,14 @@ const useIntersections = ({
 
         for (const end of ['head', 'tail']) {
 
-            if (!takesInputAt(end) || otherEndHolds(end)) continue
+            if (!takesInputAt(end)) continue
 
             const
                 outward = (end == 'tail') ? delta : -delta,
                 gap = endGeometry(end).viewportEdge - measureEndMark(end),
                 taken = (gap > 0)
-                    ? (gap + outward > 0)
-                    : (gap > -1) && (outward > 0) && (Math.abs(across) <= Math.abs(delta)) && !scrollsWithin(event.target, delta)
+                    ? activityIsAt(end) && (gap + outward > 0)
+                    : !isShortOfRest(gap) && (outward > 0) && (Math.abs(across) <= Math.abs(delta)) && !scrollsWithin(event.target, delta)
 
             if (!taken) continue
 
@@ -1799,7 +1846,7 @@ const useIntersections = ({
                     mark = measureEndMark(end),
                     gap = viewportEdge - mark
 
-                if (gap <= -1) return
+                if (isShortOfRest(gap)) return
 
                 const
                     cap = endElasticCap(viewportDim),

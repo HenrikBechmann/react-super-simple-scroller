@@ -37,7 +37,6 @@ export type EndActivity = {
 export type EndStretch = {
     travel: number;
     drawn: number;
-    short: boolean;
 };
 export type EndOwed = 'none' | 'reading' | 'ask';
 export type EndFetch = {
@@ -91,7 +90,6 @@ export type EndEvent = {
     read: 'stretch';
     travel: number;
     drawn: number;
-    short: boolean;
 } | {
     type: 'scrolled';
     end: End;
@@ -102,7 +100,6 @@ export type EndEvent = {
     read: 'arrival';
     entered: boolean;
     finger: boolean;
-    closed: boolean;
 } | {
     type: 'input';
 } | {
@@ -199,6 +196,7 @@ export declare const anEndTakesInput: (state: EndMachineState) => boolean;
 export declare const endStretchAt: (state: EndMachineState, end: End) => EndStretch;
 export declare const isEndHeld: (state: EndMachineState, end: End) => boolean;
 export declare const endHeld: (state: EndMachineState) => End | null;
+export declare const isEndActive: (state: EndMachineState, end: End) => boolean;
 export declare const isEndSliding: (state: EndMachineState, end: End) => boolean;
 export declare const isEndClockRunning: (state: EndMachineState, end: End) => boolean;
 export declare const isIdle: (state: EndMachineState) => boolean;
