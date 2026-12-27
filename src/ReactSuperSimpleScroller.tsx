@@ -259,6 +259,7 @@ const Viewport = (props) =>{
         [cradlePotential, setCradlePotential] = useState(null), // maximal configuration
         cradleActualRef = useRef({orientation, layout, ...baseCradleActual}), // actual configuration
         axisPositionRef = useRef({x:0,y:AXIS_START_POSITION}),
+        axisSlideRef = useRef(null), // the slide in hand: what it was started with, and its animation on each child of the axis
         cradleMarginsRef = useRef(null),
         bandPaddingRef = useRef(null),
         cellGapRef = useRef(null),
@@ -434,18 +435,55 @@ const Viewport = (props) =>{
     },[])
 
     // The end state's slide (useIntersections, slideToEndMark). The transform is the axis's position, for everything
-    // that reads it. The slide is only what is drawn: the axis's translate, which the browser adds to the transform,
-    // run from an offset back to nothing, so the content is seen to travel to where the axis already has it
-    const slideAxis = (x, y, timing) => axisRef.current.animate({translate: [`${x}px ${y}px`, '0px 0px']}, timing)
+    // that reads it. The slide is only what is drawn: a translate, which the browser adds to a transform, run from an
+    // offset back to nothing, so the content is seen to travel to where the axis already has it. It runs on each
+    // child of the axis, together, and not on the axis: with the axis animated, Safari (seen in 27.3) draws none of
+    // its content at an end of the data that leaves the axis, a line of no size, outside the viewport. A block is in
+    // view whenever one of its rows is
+    const slideAxis = (x, y, timing) => {
+
+        const
+            keyframes = {translate: [`${x}px ${y}px`, '0px 0px']},
+            slides = new Map([...axisRef.current.children].map((child) => [child, child.animate(keyframes, timing)])),
+            lead = slides.get(headblockRef.current)
+
+        axisSlideRef.current = {keyframes, timing, slides, lead}
+
+        return {finished: lead.finished, cancel: () => slides.forEach((slide) => slide.cancel())}
+
+    }
 
     // what is left of a slide at this moment, as the browser draws it; nothing when none runs
     const readAxisSlide = () => {
 
-        const [x, y] = getComputedStyle(axisRef.current).translate.split(' ').map(parseFloat)
+        const [x, y] = getComputedStyle(headblockRef.current).translate.split(' ').map(parseFloat)
 
         return {x:x || 0, y:y || 0}
 
     }
+
+    // an end indicator's slot that the axis is given while a slide runs joins it, at the slide's own time
+    const joinAxisSlide = () => {
+
+        const {keyframes, timing, slides, lead} = axisSlideRef.current ?? {}
+
+        if (lead?.playState != 'running') return
+
+        for (const child of axisRef.current.children) {
+
+            if (slides.has(child)) continue
+
+            const slide = child.animate(keyframes, timing)
+
+            if (lead.startTime !== null) slide.startTime = lead.startTime
+
+            slides.set(child, slide)
+
+        }
+
+    }
+
+    useLayoutEffect(joinAxisSlide,[endIndicators])
 
     const updateCurrentAxisReferenceID = useCallback(() => {
 
