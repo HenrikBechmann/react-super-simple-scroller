@@ -306,6 +306,7 @@ const Viewport = (props) =>{
         // the reset of the scroll position, where it moves the viewport, is reported like any scroll, by a scroll
         // event: 'scroll' while that event is owed
         resetReportRef = useRef(null),
+        resetEndStoodOffRef = useRef(false),
         restoreScrollingTimeoutIDRef = useRef(null),
         resizeTimeoutIDRef = useRef(null),
         reconcileFrameIDRef = useRef(null),
@@ -413,6 +414,14 @@ const Viewport = (props) =>{
         intersectionsMapRef.current.clear()
 
         requestIntersectionsConnect()
+
+    },[])
+
+    // a report asked for and not yet delivered: the observers are connected and have reported nothing since (the map
+    // is emptied as they are connected, and every report writes to it)
+    const isIntersectionsReportOwed = useCallback(() => {
+
+        return intersectionsConnectedRef.current && !intersectionsMapRef.current.size
 
     },[])
 
@@ -775,6 +784,7 @@ const Viewport = (props) =>{
             assertIntersectionsDisconnect,
             requestIntersectionsConnect,
             requestIntersectionsReport,
+            isIntersectionsReportOwed,
 
             trimCradle,
             fillCradle,
@@ -1234,8 +1244,17 @@ const Viewport = (props) =>{
     },[])
 
     // under the pin (a hold at an end of the data, a position recovery) every scroll event is answered by a
-    // scrollTo, and each of those sends a scrollend of its own: the fade timer ends the mode once the pin is released
+    // scrollTo, and each of those sends a scrollend of its own: the fade timer ends the mode once the pin is released.
+    // The scroller's own reset as scrolling mode ends sends a scrollend too. Where that reset was made under a scroll
+    // that is still running (onViewportScroll), its scrollend says nothing of the scroll and is stood off, once: taken
+    // as the mode's end it brings the next reset, under the same momentum, and so on for as long as the momentum runs,
+    // each reset moving the content a frame behind the browser's scroll
     const onViewportScrollEnd = useCallback(() => {
+
+        if (resetEndStoodOffRef.current) {
+            resetEndStoodOffRef.current = false
+            return
+        }
 
         if (immediateStopScrollingRef.current) return
 
@@ -1297,6 +1316,10 @@ const Viewport = (props) =>{
 
             if (!resetAlone) onEndScroll(before)
 
+            // an event that reports the reset and a move of the browser's with it was made under a scroll that is
+            // still running: the scrollend that follows it in this rendering step is the reset's (onViewportScrollEnd)
+            resetEndStoodOffRef.current = ownReset && unheard
+
         }
 
         // scroll end arrives only after the momentum tail and its fade (seconds on a long fling), so
@@ -1305,6 +1328,10 @@ const Viewport = (props) =>{
             reconcileFrameIDRef.current = requestAnimationFrame(()=>{
 
                 reconcileFrameIDRef.current = null
+
+                // the reset's scrollend comes before the frame its scroll event is drawn in, or not at all: a
+                // scrollend heard from here on is a scroll's own
+                resetEndStoodOffRef.current = false
 
                 if (viewportRef.current && intersectionsConnectedRef.current &&
                     reconcileUnreportedCrossings(viewportRef.current.getBoundingClientRect())) {

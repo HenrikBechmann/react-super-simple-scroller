@@ -33,6 +33,7 @@ export type EndActivity = {
 } | {
     at: 'held';
     end: End;
+    lifted?: true;
 };
 export type EndStretch = {
     travel: number;
@@ -100,6 +101,7 @@ export type EndEvent = {
     read: 'arrival';
     entered: boolean;
     finger: boolean;
+    lifted: boolean;
 } | {
     type: 'input';
 } | {

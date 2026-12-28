@@ -75,6 +75,7 @@ const useIntersections = ({
     assertIntersectionsDisconnect,
     requestIntersectionsConnect,
     requestIntersectionsReport,
+    isIntersectionsReportOwed,
     fillCradle,
     updateCurrentAxisReferenceID,
     trimCradle,
@@ -784,6 +785,32 @@ const useIntersections = ({
 
     }
 
+    // The content has been put on a hold's seat from where it was drawn (from, along the axis, as far as the seat
+    // moved it): a slide brings it in from there, as a return brings it, under the hold. The record names no return,
+    // since the hold is its activity, and the input the hold absorbs leaves the slide to run (yieldBringBack). A slide
+    // already running is taken up from where it draws the content
+    const slideToHoldSeat = (end, from) => {
+
+        const
+            state = endStateRef.current,
+            { isH } = endGeometry(end)
+
+        const left = state.sliding ? readAxisSlide() : {x:0, y:0}
+
+        state.sliding?.slide.cancel()
+
+        const slide = slideAxis(isH ? left.x + from : 0, isH ? 0 : left.y + from, END_RETURN)
+
+        state.sliding = {end, slide}
+
+        slide.finished.then(() => {
+
+            if (state.sliding?.slide === slide) state.sliding = null
+
+        }, () => {})
+
+    }
+
     // The reading of the end scrolling is held at, made where the record holds one as owed there: a fill has
     // carried that end's rows, or the hold took the place of a reading (endMachine: owed). It is made as the queue
     // drains (readEndsAtDrain), and does not wait for the hold's clock. The mark is measured from nothing, so that
@@ -792,11 +819,10 @@ const useIntersections = ({
     // the fill carried took the viewport with them (carryEndMarks): this reading finds the content on its mark.
     // Rows that became smaller where they stand had left the mark further out than they end, and the mark
     // measured here leaves the viewport past it with the scroll closed. That hold stands: it is seated on the
-    // mark again (seatHold), and the content is brought to it by a slide, as a return brings it, under the hold.
-    // The host is asked nothing, no stretch is drawn, no end indicator is shown and the record names no return;
-    // the input the hold absorbs leaves the slide to run (yieldBringBack), and the hold ends as any other does. A
-    // slide already running is taken up from where it draws the content. A reading that finds the axis where it
-    // was moves nothing and leaves a running slide alone: this is read at each drain while an ask stays owed there
+    // mark again (seatHold), and the content is brought to it by a slide (slideToHoldSeat). The host is asked
+    // nothing, no stretch is drawn, no end indicator is shown, and the hold ends as any other does. A reading that
+    // finds the axis where it was moves nothing and leaves a running slide alone: this is read at each drain while
+    // an ask stays owed there
     const readHeldEnd = (end) => {
 
         measureEndMark(end, true)
@@ -809,9 +835,7 @@ const useIntersections = ({
             return
         }
 
-        const
-            state = endStateRef.current,
-            { isH, axis } = endGeometry(end)
+        const { axis } = endGeometry(end)
 
         seatHold(end)
 
@@ -819,19 +843,7 @@ const useIntersections = ({
 
         if (!moved) return
 
-        const left = state.sliding ? readAxisSlide() : {x:0, y:0}
-
-        state.sliding?.slide.cancel()
-
-        const slide = slideAxis(isH ? left.x + moved : 0, isH ? 0 : left.y + moved, END_RETURN)
-
-        state.sliding = {end, slide}
-
-        slide.finished.then(() => {
-
-            if (state.sliding?.slide === slide) state.sliding = null
-
-        }, () => {})
+        slideToHoldSeat(end, moved)
 
     }
 
@@ -892,10 +904,14 @@ const useIntersections = ({
     // here keeps a copy: a trim of the end row, a structural call, a reset, a new cradle or rows at the end leave the
     // state, and the mark goes with it. One viewport has one bring-back at a time, whichever end it is for: sliding is
     // the slide of the transform that returns an end's stretch ({end, slide}; slideToEndMark), or that brings the
-    // content to a mark that moved under a hold (readHeldEnd). The touch that holds the list, under which none is
+    // content to a hold's seat (slideToHoldSeat). The touch that holds the list, under which none is
     // made, is the fingers that began on the viewport and are still on the screen (touches, by identifier); touchAt
     // is where the one finger of a touch last was ({id, x, y}), which each of its moves is measured from, and
     // inputAt is the time of the last input that is not a scroll event or a finger's move (quietWindowLeft).
+    // lifted is whether the last input was the last finger leaving the list, and the scrolling it left has not
+    // ended: a scroll heard then is a momentum's, wherever the finger began it (readArrival). A finger may lift
+    // before the first scroll event of its own move is heard, so the lift says it whether scrolling is in flight
+    // or not, and no clock ends it: the next finger, a wheel along the axis and the scrolling mode's end do.
     // wheelOffered is whether the last wheel along the axis could be cancelled, and null where it was heard
     // passively or inside the quiet window after the viewport came to hear it so, which says nothing of it
     // (onEndWheel).
@@ -908,6 +924,7 @@ const useIntersections = ({
         sliding:null,
         touches:new Set(),
         touchAt:null,
+        lifted:false,
         restOwed:false,
         wheelOffered:null,
         inputAt:-Infinity,
@@ -1571,12 +1588,12 @@ const useIntersections = ({
     // A reading in flight has the viewport at an end that stands, on its mark or past it: the record is told, and
     // takes a hold there or does not (endMachine: the one place scrolling comes to be held). Two readings are made
     // so: a scroll event that carries the viewport past the mark (drawEndElastic), and the entry of an end under a
-    // scroll (enterEndState). What the record cannot read is told with it: whether a finger is down. What a hold
-    // does to the viewport follows the record inside the tell (followHold), so the reading comes back as whether
-    // scrolling is held at this end
+    // scroll (enterEndState). What the record cannot read is told with it: whether a finger is down, and whether
+    // the scroll is what the last finger left as it lifted (lifted). What a hold does to the viewport follows the
+    // record inside the tell (followHold), so the reading comes back as whether scrolling is held at this end
     const readArrival = (end, entered) => {
 
-        tellEnd({type: 'scrolled', end, read: 'arrival', entered, finger: endStateRef.current.touches.size > 0})
+        tellEnd({type: 'scrolled', end, read: 'arrival', entered, finger: endStateRef.current.touches.size > 0, lifted: endStateRef.current.lifted})
 
         return isEndHeld(readEnd(), end)
 
@@ -1612,13 +1629,21 @@ const useIntersections = ({
     // At an open end a pull the browser makes is drawn on the same curve, and it is asked again by the pull that
     // is drawn: a scroll held on arrival draws nothing and asks nothing, so a momentum from inside the list into an
     // open end that stands is absorbed there, and the end is asked by the pull begun at it. While the end is asked
-    // again, by a gesture or by the host's fill, no scroll is held there (rows may yet come) and none is taken
-    // (takeEndInput): every scroll that carries the viewport past its mark is travel. An end is asked again only
+    // again, by a gesture or by the host's fill, no scroll is taken there (takeEndInput), and one scroll is held:
+    // the momentum the last finger left as it lifted, which is held at an end that stands as well, wherever it
+    // began (endMachine: lifted), and is the one scroll read for its arrival at an end that is asked. Rows that
+    // answer are laid at the mark, where that momentum would not find them. It is read at a fixed end the host's
+    // fill is asking as well, where no other scroll is read and no stretch is drawn: what the finger scrolled past
+    // that mark was not drawn in, so the hold seats the content from there at once.
+    // Every other scroll that carries the viewport past an asked end's mark is travel. Where the hold is taken over
+    // a gap a pull had drawn, the content is on its seat in that step and is drawn from the gap, and slides in as
+    // the pull's return would have brought it (slideToHoldSeat); the ask that pull's clock was to make is made in
+    // that step too, since the clock is ended and the hold's own readings ask nothing. An end is asked again only
     // from standing, so a scroll toward rows that are on their way, at an end that is away or known, is never
     // capped. The gesture's clock and its ask go over the gap that is drawn, and the return is the slide
     const drawEndElastic = (end, before = null) => {
 
-        if (isEndFixed(end) ? !insideEndState(end) : !endOwnsActivity(end)) {
+        if ((isEndFixed(end) && !endStateRef.current.lifted) ? !insideEndState(end) : !endOwnsActivity(end)) {
             tellEnd({type: 'scrolled', end, read: 'stretch', travel: 0, drawn: 0})
             return
         }
@@ -1650,10 +1675,14 @@ const useIntersections = ({
             return
         }
 
-        if (insideEndState(end) && readArrival(end, false)) {
+        if ((endStateRef.current.lifted || insideEndState(end)) && readArrival(end, false)) {
 
             clearTimeout(state.gestureTimeoutID)
             state.gestureTimeoutID = null
+
+            if (stretch.drawn) slideToHoldSeat(end, (end == 'tail') ? -stretch.drawn : stretch.drawn)
+
+            if (isAskOwed(readEnd(), end) && !isEndFixed(end) && insideEndState(end)) reaskEnd(end)
 
             return
 
@@ -2016,8 +2045,19 @@ const useIntersections = ({
     const onEndScrollingModeEnd = (scrollUnheard) => {
 
         if (scrollUnheard) onEndScroll()
+
+        endStateRef.current.lifted = false
+
         rereadEnds()
         readEndRests()
+
+        // A rest that follows a rest before the observers have answered the first waits for that answer: asking again
+        // drops the report on its way. Where every frame brings a rest (a wheel whose scroll ends in the frame that
+        // reports it, then the reset of the scroll position) no report would ever be delivered, and an end known
+        // and not entered would stay so under the viewport for as long as the wheels came. A scroll heard here has
+        // moved the list since that report was made, and asks again
+        if (!scrollUnheard && endStateRef.current.restOwed && isIntersectionsReportOwed()) return
+
         readEndsAtRest()
 
     }
@@ -2283,6 +2323,7 @@ const useIntersections = ({
 
             state.wheelOffered = (canTakeEndInputRef.current && (performance.now() - endInputListenersRef.current.since >= shortMomentumFadeRef.current)) ? event.cancelable : null
             state.inputAt = performance.now()
+            state.lifted = false
 
             tellEnd({type: 'wheeled', toward: (delta > 0) ? 'tail' : 'head'})
 
@@ -2325,6 +2366,7 @@ const useIntersections = ({
         state.touchAt = (event.touches.length == 1) ? {id:event.touches[0].identifier, x:event.touches[0].clientX, y:event.touches[0].clientY} : null
 
         state.inputAt = performance.now()
+        state.lifted = false
 
         event.target.addEventListener('touchend', onEndTouchEnd, {passive:true})
         event.target.addEventListener('touchcancel', onEndTouchEnd, {passive:true})
@@ -2358,7 +2400,8 @@ const useIntersections = ({
     }
 
     // A finger lifted. The element is listened to until the last finger on it has gone; the touch has ended when
-    // the last of the viewport's fingers has, and that lift is the gesture's last input: the viewport is read now
+    // the last of the viewport's fingers has, and that lift is the gesture's last input: the viewport is read now,
+    // and what scrolls it from here until scrolling ends is the momentum the finger left (lifted)
     const onEndTouchEnd = (event) => {
 
         const state = endStateRef.current
@@ -2375,6 +2418,7 @@ const useIntersections = ({
         if (state.touches.size) return
 
         state.inputAt = performance.now()
+        state.lifted = true
 
         if (viewportRef.current) rereadEnds()
 

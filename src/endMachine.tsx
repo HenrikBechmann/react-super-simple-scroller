@@ -11,8 +11,9 @@
 // stretch out), 'returning' (it is being brought back to the mark, by a slide of the axis) or 'held' (scrolling is
 // held there).
 //
-// The tie between the two: an activity belongs to an end that is standing or asking, and a hold needs it standing; an
-// end that leaves these ends the activity it owns.
+// The tie between the two: an activity belongs to an end that is standing or asking, and a hold needs it standing,
+// unless it holds the scroll the last finger left as it lifted (lifted); an end that leaves these ends the activity
+// it owns.
 //
 // An end takes the user's input only while it stands (takesInput). How the viewport hears that input follows the
 // record: where a step changes whether an end takes input, the writer says so in that step (the input follower).
@@ -48,7 +49,8 @@
 // by nothing: what it is owed stays owed until the hold has ended.
 //
 // A hold is the record's from its first step to its last. It is taken at one place, on one kind of event (a reading in
-// flight that finds the viewport on or past a standing end's mark: 'scrolled', 'arrival'), and it is ended by one
+// flight that finds the viewport on or past an end's mark: 'scrolled', 'arrival'), at an end that stands, or, where
+// the scroll runs on after the last finger has lifted, at one that stands or is asked again. It is ended by one
 // list: the tie, a finger landing ('touched'), a pull begun at the held end ('pulled'), a wheel away from it
 // ('wheeled'), a reading of the held end that finds the viewport short of its rows or the hold's clock run out
 // ('holdRead'), and the unmount ('unmounted'). Where the viewport was short of an end's rest (EndFromShort) is kept
@@ -73,7 +75,7 @@ export type EndActivity =
     | { at: 'idle' }
     | { at: 'past', end: End, clock: boolean, ask: boolean }
     | { at: 'returning', end: End, target: number | null }
-    | { at: 'held', end: End }
+    | { at: 'held', end: End, lifted?: true }
 
 // An end's elastic stretch: what a pull past the mark has travelled there, and what of that is drawn
 export type EndStretch = { travel: number, drawn: number }
@@ -103,8 +105,9 @@ export type EndMachineState = {
 // 'scrolled' is a reading of the viewport against an end's mark: whether it stands past the mark and the gesture's
 // clock is running ('clock'), the elastic stretch ('stretch'), what a stretch left at an end going as the other end's
 // gap opens ('closed'), or a reading in flight that finds the viewport on or past the mark ('arrival'), with whether
-// it is the end's entry, made while the scroll that brought the viewport there is still arriving (entered), and
-// whether a finger is down: the record judges from it whether scrolling is held. 'gestureEnded' is the clock
+// it is the end's entry, made while the scroll that brought the viewport there is still arriving (entered), whether
+// a finger is down, and whether the last finger has lifted with no input heard since and the scroll it left still
+// running (lifted): the record judges from it whether scrolling is held. 'gestureEnded' is the clock
 // running out ('clock', which asks an open end again and decides the return) and the return starting, with the
 // place the axis rests at ('return'). 'input' is a slide folded into what follows it, and 'returned' a slide that
 // has finished. The clock's reading tells whether the clock it arms carries an ask (ask). 'reread' is both ends
@@ -125,7 +128,7 @@ export type EndEvent =
     | { type: 'scrolled', end: End, read: 'clock', mark: number, past: boolean, armed: boolean, ask: boolean }
     | { type: 'scrolled', end: End, read: 'stretch', travel: number, drawn: number }
     | { type: 'scrolled', end: End, read: 'closed' }
-    | { type: 'scrolled', end: End, read: 'arrival', entered: boolean, finger: boolean }
+    | { type: 'scrolled', end: End, read: 'arrival', entered: boolean, finger: boolean, lifted: boolean }
     | { type: 'input' }
     | { type: 'gestureEnded', end: End, part: 'clock', ask: boolean, finger: boolean }
     | { type: 'gestureEnded', end: End, part: 'return', target: number }
@@ -181,9 +184,14 @@ const tieActivity = (head: EndRegion, tail: EndRegion, activity: EndActivity): E
 
     if (!ownsActivity(region)) return IDLE
 
-    // a hold needs its end standing. A return does not: the gesture's end asks an open end again and starts the slide
-    // back in one task, and the host's own fill asks an end a slide may be running at. The end keeps its mark while it
-    // is asked, so the slide stands there as it does at a standing end; rows that answer take the end, and the slide
+    // the hold of the scroll the last finger left as it lifted stands while its end is asked again as well, whoever
+    // asks: the end keeps its mark while it is asked, and rows that answer take the end, and the hold with it
+    if ((activity.at == 'held') && activity.lifted) return activity
+
+    // every other hold needs its end standing. A return does not: the gesture's end asks an open end again and starts
+    // the slide back in one task, and the host's own fill asks an end a slide may be running at. The end keeps its
+    // mark while it is asked, so the slide stands there as it does at a standing end; rows that answer take the end,
+    // and the slide
     return ((activity.at == 'held') && (region.at != 'standing')) ? IDLE : activity
 
 }
@@ -319,15 +327,25 @@ export const stepEndMachine = (state: EndMachineState, event: EndEvent): EndMach
 
                 if (was.travel || was.drawn) stretch = { ...stretch, [end]: STILL }
 
+            } else if ((activity.at != 'held') && event.lifted && !event.finger && ownsActivity(regionAt(end))) {
+
+                // The scroll that runs on after the last finger has lifted is a momentum wherever it began, the one
+                // a pull leaves among them, and it is held at an end that stands or is asked again. Rows that answer
+                // an ask are laid at the mark, and a momentum that has gone out past the mark does not reach them:
+                // unheld, it carries the viewport out over nothing for as long as it runs. The hold says what it
+                // holds (lifted), and stands while its end is asked (the tie). An end the rows have not come to
+                // (away, known) holds nothing
+                activity = { at: 'held', end, lifted: true }
+
             } else if ((activity.at != 'held') && (regionAt(end).at == 'standing') && !stretch[end].travel && !event.finger &&
                 (event.entered || fromShort[end])) {
 
-                // The one place scrolling comes to be held: a reading in flight has found the viewport on or past the
-                // mark of an end that stands, and the scroll came to the end and did not begin at it. The end was
-                // entered under that scroll (entered), or the viewport has been short of the end's rest since it last
-                // rested there. A hold that stands stays where it was taken, at this end or the other; no hold is
-                // taken while a finger is down, since the scroll is the finger's and not a momentum, nor over a
-                // stretch that has travel, which is a pull
+                // Every other scroll is held where a reading in flight has found the viewport on or past the mark of
+                // an end that stands, and the scroll came to the end and did not begin at it. The end was entered
+                // under that scroll (entered), or the viewport has been short of the end's rest since it last rested
+                // there. A hold that stands stays where it was taken, at this end or the other; no hold is taken
+                // while a finger is down, since the scroll is the finger's and not a momentum, nor here over a
+                // stretch that has travel, which is a pull. These two are the only places scrolling comes to be held
                 activity = { at: 'held', end }
 
             }
