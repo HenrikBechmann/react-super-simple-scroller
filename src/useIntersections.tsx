@@ -52,14 +52,17 @@ const useIntersections = ({
     intersectionsMapRef,
     scrollTopRef,
     scrollLeftRef,
+    writeScrollPosition,
     axisPositionRef,
     portalIDListRef,
 
     // control data
     immediateIsScrollingRef,
     lastScrollEventTimeRef,
+    scrollHeardSinceLiftRef,
     immediateStopScrollingRef,
     holdCrossOpenRef,
+    holdSeatRef,
     canTakeEndInputRef,
     endInputListenersRef,
     tellEnd,
@@ -97,15 +100,14 @@ const useIntersections = ({
 
     const DOMManipulationQueue = DOMManipulationQueueRef.current
 
-    // an end is entered on the observation of a crossing that a scroll caused, and an entry made under that scroll
-    // takes a hold (enterEndState). Scrolling mode ends at the browser's scrollend, which an instant scroll (a
-    // wheel notch, a key) sends about a millisecond after it settles, before that observation arrives, so the mode
-    // alone would say the scroll was over. Input this recent is still arriving, and more may follow it within the
-    // fade, which is what the mode said while the fade timer was its only end. The entry alone reads this: a scroll
-    // event that brings the viewport to an end that stands is judged by the record, which reads no clock
-    // (readArrival)
-    const isScrollInputRecent = () =>
-        immediateIsScrollingRef.current || ((performance.now() - lastScrollEventTimeRef.current) < standardMomentumFadeRef.current)
+    // An end is entered on the observation of a crossing that a scroll caused, and an entry made while a scroll the
+    // user made is running takes a hold (enterEndState). The flag says so: the scroll listener raises it at every
+    // scroll input, a scroll the scroller made itself is not input, and it is lowered once the fade has passed with
+    // no more, and as a list is emptied to be laid out afresh. So input that has just arrived is still arriving
+    // for as long as the fade lasts, which covers the observation that follows an instant scroll (a wheel notch, a
+    // key). The entry alone reads this: a scroll event that brings the viewport to an end that stands is judged by
+    // the record, which reads no flag and no clock (readArrival)
+    const isScrollInputRecent = () => immediateIsScrollingRef.current
 
     // what the hold's follower has put on the viewport, and for which end (followHold): the hold is the record's
     const holdRef = useRef({end:null, keeper:null})
@@ -603,7 +605,7 @@ const useIntersections = ({
     // range. With both axes hidden nothing is left for the viewport to scroll; Safari then drops the
     // gesture's hold on it and gives the rest of a fling's momentum to the nearest scrollable box
     // around the list. The range is what keeps it: an open cross axis with nothing to scroll is
-    // dropped the same way. The pin (onViewportScroll) keeps the cross axis where it was, so the
+    // dropped the same way. The pin (hearScroll) keeps the cross axis where it was, so the
     // keeper's pixel is never shown. A list with room across of its own (bands wider than the
     // viewport) is not kept there: its cross axis has a range without the keeper, and stays the
     // gesture's while the hold stands. The pin then puts back the list's axis alone.
@@ -651,15 +653,19 @@ const useIntersections = ({
 
     // Where a hold keeps the viewport: on the end's seat (seatAtEnd), so a pull that begins under the hold is
     // measured from the mark (takeEndInput). The mark is the one the record holds for the end, which the reading
-    // that took the hold, or the one made under it (readHeldEnd), has just measured. The record of the scroll
-    // position is then read from the viewport, since that record is what the pin puts back (onViewportScroll)
-    // and the last scroll event may have written it before the viewport came to stand here
+    // that took the hold, or the one made under it (readHeldEnd), has just measured. Where the viewport then
+    // reports itself is the hold's seat, the place the pin puts it back to (hearScroll) until the scroller writes
+    // another (writeScrollPosition), and the record of the scroll position: the last scroll event may have written
+    // that before the viewport came to stand here
     const seatHold = (end) => {
 
         seatAtEnd(end, declaredMark(end))
 
-        scrollTopRef.current = viewportRef.current.scrollTop
-        scrollLeftRef.current = viewportRef.current.scrollLeft
+        const { scrollTop, scrollLeft } = viewportRef.current
+
+        holdSeatRef.current = { top: scrollTop, left: scrollLeft }
+        scrollTopRef.current = scrollTop
+        scrollLeftRef.current = scrollLeft
 
     }
 
@@ -747,7 +753,7 @@ const useIntersections = ({
 
     // A hold runs out where the input it absorbs has: input heard within the quiet window keeps it, and the reading
     // is made again as that window runs out, so a hold with no input after it ends at this reading and none is kept
-    // past the quiet that follows its last input. The pin (onViewportScroll) cannot keep a hold by itself: a scroll
+    // past the quiet that follows its last input. The pin (hearScroll) cannot keep a hold by itself: a scroll
     // event counts as input only where it finds the viewport moved from where the pin keeps it, so the pin's own
     // put-back is not input. The timer schedules the reading and decides nothing: the record is told what the
     // reading found (holdRead), and ends the hold or keeps it. A hold that runs out leaves the viewport where it
@@ -866,14 +872,12 @@ const useIntersections = ({
 
             if (orientationRef.current == 'vertical') {
 
-                viewportRef.current.scrollTo(scrollLeftRef.current,AXIS_START_POSITION)
-                scrollTopRef.current = viewportRef.current.scrollTop
+                writeScrollPosition(scrollLeftRef.current, AXIS_START_POSITION)
                 setAxisPosition(0,AXIS_START_POSITION - 1, 'head overflow')
 
             } else { // 'horizontal'
 
-                viewportRef.current.scrollTo(AXIS_START_POSITION, scrollTopRef.current)
-                scrollLeftRef.current = viewportRef.current.scrollLeft
+                writeScrollPosition(AXIS_START_POSITION, scrollTopRef.current)
                 setAxisPosition(AXIS_START_POSITION - 1,0, 'head overflow')
 
             }
@@ -911,7 +915,9 @@ const useIntersections = ({
     // lifted is whether the last input was the last finger leaving the list, and the scrolling it left has not
     // ended: a scroll heard then is a momentum's, wherever the finger began it (readArrival). A finger may lift
     // before the first scroll event of its own move is heard, so the lift says it whether scrolling is in flight
-    // or not, and no clock ends it: the next finger, a wheel along the axis and the scrolling mode's end do.
+    // or not, and no clock ends it: the next finger and a wheel along the axis do, and so does the end of a
+    // scrolling mode that heard a scroll after the lift (scrollHeardSinceLiftRef). A mode that ends having heard
+    // none was over before the finger left, and what the lift sends is still to come.
     // wheelOffered is whether the last wheel along the axis could be cancelled, and null where it was heard
     // passively or inside the quiet window after the viewport came to hear it so, which says nothing of it
     // (onEndWheel).
@@ -1183,13 +1189,10 @@ const useIntersections = ({
 
         if (onlyIfPast && (viewportEdge <= mark)) return
 
-        // a browser may round the position it is given: the record is what the viewport reports once it is put there
         if (isH) {
-            viewportRef.current.scrollTo(position, viewportRef.current.scrollTop)
-            scrollLeftRef.current = viewportRef.current.scrollLeft
+            writeScrollPosition(position, null)
         } else {
-            viewportRef.current.scrollTo(viewportRef.current.scrollLeft, position)
-            scrollTopRef.current = viewportRef.current.scrollTop
+            writeScrollPosition(null, position)
         }
 
     }
@@ -2037,26 +2040,20 @@ const useIntersections = ({
 
     }
 
-    // the scrolling mode's end reads the viewport: one a gesture has left past a mark is read here. A scroll made as
-    // the scrolling ended, whose scroll event the reset of the scroll position has left with nothing to report, is a
-    // gesture nothing else will read: it is read first, as its event would have been. No return ends here: a return
-    // is a slide of the axis, which scrolls nothing, and its own end is the one thing that follows it. The viewport
-    // is at rest here, and where it rests is read for the scroll that comes next (readEndRests)
-    const onEndScrollingModeEnd = (scrollUnheard) => {
+    // the scrolling mode's end reads the viewport: one a gesture has left past a mark is read here. The mode ends
+    // only where every scroll made has been heard, so no gesture is left unread. No return ends here: a return is a
+    // slide of the axis, which scrolls nothing, and its own end is the one thing that follows it. The viewport is
+    // at rest here, and where it rests is read for the scroll that comes next (readEndRests)
+    const onEndScrollingModeEnd = () => {
 
-        if (scrollUnheard) onEndScroll()
-
-        endStateRef.current.lifted = false
+        if (scrollHeardSinceLiftRef.current) endStateRef.current.lifted = false
 
         rereadEnds()
         readEndRests()
 
         // A rest that follows a rest before the observers have answered the first waits for that answer: asking again
-        // drops the report on its way. Where every frame brings a rest (a wheel whose scroll ends in the frame that
-        // reports it, then the reset of the scroll position) no report would ever be delivered, and an end known
-        // and not entered would stay so under the viewport for as long as the wheels came. A scroll heard here has
-        // moved the list since that report was made, and asks again
-        if (!scrollUnheard && endStateRef.current.restOwed && isIntersectionsReportOwed()) return
+        // drops the report on its way
+        if (endStateRef.current.restOwed && isIntersectionsReportOwed()) return
 
         readEndsAtRest()
 
@@ -2419,6 +2416,7 @@ const useIntersections = ({
 
         state.inputAt = performance.now()
         state.lifted = true
+        scrollHeardSinceLiftRef.current = false
 
         if (viewportRef.current) rereadEnds()
 

@@ -1,4 +1,4 @@
-declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortMomentumFadeRef, AXIS_START_POSITION, DOMManipulationQueueRef, orientationRef, layoutRef, viewportRef, headblockRef, leadHeadblockBandRef, headblockOverflowTriggerRef, tailblockRef, tailblockOverflowTriggerRef, leadTailblockBandRef, cradleActualRef, cradlePotentialRef, headBandListRef, tailBandListRef, intersectionsMapRef, scrollTopRef, scrollLeftRef, axisPositionRef, portalIDListRef, immediateIsScrollingRef, lastScrollEventTimeRef, immediateStopScrollingRef, holdCrossOpenRef, canTakeEndInputRef, endInputListenersRef, tellEnd, readEnd, followEnd, restoreScrollingTimeoutIDRef, callbacksRef, setAxisPosition, slideAxis, readAxisSlide, assertIntersectionsDisconnect, requestIntersectionsConnect, requestIntersectionsReport, isIntersectionsReportOwed, fillCradle, updateCurrentAxisReferenceID, trimCradle, isEndFixed, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, withdrawEndAsk, onRunEndedRef, bringOutrunCradleRef, carryEndMarksRef, readEndsAtDrainRef, setEndIndicators, }: {
+declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortMomentumFadeRef, AXIS_START_POSITION, DOMManipulationQueueRef, orientationRef, layoutRef, viewportRef, headblockRef, leadHeadblockBandRef, headblockOverflowTriggerRef, tailblockRef, tailblockOverflowTriggerRef, leadTailblockBandRef, cradleActualRef, cradlePotentialRef, headBandListRef, tailBandListRef, intersectionsMapRef, scrollTopRef, scrollLeftRef, writeScrollPosition, axisPositionRef, portalIDListRef, immediateIsScrollingRef, lastScrollEventTimeRef, scrollHeardSinceLiftRef, immediateStopScrollingRef, holdCrossOpenRef, holdSeatRef, canTakeEndInputRef, endInputListenersRef, tellEnd, readEnd, followEnd, restoreScrollingTimeoutIDRef, callbacksRef, setAxisPosition, slideAxis, readAxisSlide, assertIntersectionsDisconnect, requestIntersectionsConnect, requestIntersectionsReport, isIntersectionsReportOwed, fillCradle, updateCurrentAxisReferenceID, trimCradle, isEndFixed, markQuiet, isQuietAt, quietMarkStandsAt, quietReasonAt, refetchQuietMarks, clearQuietAt, withdrawEndAsk, onRunEndedRef, bringOutrunCradleRef, carryEndMarksRef, readEndsAtDrainRef, setEndIndicators, }: {
     scrollerName: any;
     standardMomentumFadeRef: any;
     shortMomentumFadeRef: any;
@@ -20,12 +20,15 @@ declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortM
     intersectionsMapRef: any;
     scrollTopRef: any;
     scrollLeftRef: any;
+    writeScrollPosition: any;
     axisPositionRef: any;
     portalIDListRef: any;
     immediateIsScrollingRef: any;
     lastScrollEventTimeRef: any;
+    scrollHeardSinceLiftRef: any;
     immediateStopScrollingRef: any;
     holdCrossOpenRef: any;
+    holdSeatRef: any;
     canTakeEndInputRef: any;
     endInputListenersRef: any;
     tellEnd: any;
@@ -61,7 +64,7 @@ declare const useIntersections: ({ scrollerName, standardMomentumFadeRef, shortM
     followViewport: (shift?: any) => Promise<void>;
     bringOutrunCradle: () => boolean;
     onEndScroll: (before?: any) => void;
-    onEndScrollingModeEnd: (scrollUnheard: any) => void;
+    onEndScrollingModeEnd: () => void;
     hearEndInput: () => void;
     onEndTouchStart: (event: any) => void;
     endStateReport: () => {

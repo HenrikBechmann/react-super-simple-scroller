@@ -284,14 +284,15 @@ const Viewport = (props) =>{
         // scrollDirectionVerticalRef = useRef(0),
         // scrollDirectionHorizontalRef = useRef(0),
         [isScrollingMode, setIsScrollingMode] = useState(false),
-        [scrollingModeEndTick, setScrollingModeEndTick] = useState(0), // see endScrollingMode
+        [scrollingModeEndTick, setScrollingModeEndTick] = useState(0), // see readScrollFade
         immediateIsScrollingRef = useRef(false),
         lastScrollEventTimeRef = useRef(-Infinity),
+        scrollHeardSinceLiftRef = useRef(false), // lowered as the last finger lifts (useIntersections), raised by hearScroll
         immediateStopScrollingRef = useRef(false),
         holdCrossOpenRef = useRef(false), // a held list has room across of its own; written as a hold opens
+        holdSeatRef = useRef({ top: 0, left: 0 }), // where a hold keeps the viewport: as a hold seats it, or as written since
         canTakeEndInputRef = useRef(false), // the viewport hears a wheel and a finger's moves so that they can be cancelled
         endInputListenersRef = useRef(null), // the wheel and touchmove listeners on the viewport, and how they were put on
-        scrollendSupportedRef = useRef(false), // read once at mount; see the listener there
 
         // observers
         intersectionObserverRef = useRef(null),
@@ -303,10 +304,6 @@ const Viewport = (props) =>{
 
         // timeout id's
         scrollMomentumTimeoutIDRef = useRef(null),
-        // the reset of the scroll position, where it moves the viewport, is reported like any scroll, by a scroll
-        // event: 'scroll' while that event is owed
-        resetReportRef = useRef(null),
-        resetEndStoodOffRef = useRef(false),
         restoreScrollingTimeoutIDRef = useRef(null),
         resizeTimeoutIDRef = useRef(null),
         reconcileFrameIDRef = useRef(null),
@@ -446,9 +443,10 @@ const Viewport = (props) =>{
     // The end state's slide (useIntersections, slideToEndMark). The transform is the axis's position, for everything
     // that reads it. The slide is only what is drawn: a translate, which the browser adds to a transform, run from an
     // offset back to nothing, so the content is seen to travel to where the axis already has it. It runs on each
-    // child of the axis, together, and not on the axis: with the axis animated, Safari (seen in 27.3) draws none of
-    // its content at an end of the data that leaves the axis, a line of no size, outside the viewport. A block is in
-    // view whenever one of its rows is
+    // child of the axis, together, and not on the axis: while an element is animated, Safari (seen in 27.3) tests
+    // its content at a place too high (too far left) by whatever stands above (left of) the element's edge, and
+    // draws none of it when that place is out of view. The axis has rows above its edge; a block has nothing above
+    // its own
     const slideAxis = (x, y, timing) => {
 
         const
@@ -619,8 +617,8 @@ const Viewport = (props) =>{
     },[])
 
     // The record of the scroll position (scrollTopRef, scrollLeftRef) is what the viewport reported when the scroller
-    // last heard it scroll or last put it somewhere. A viewport found anywhere else has been scrolled since, and the
-    // scroll event that reports it is still to come
+    // last heard it scroll or last put it somewhere. A viewport found anywhere else has been scrolled since, by
+    // something the scroller did not do
     const isScrollUnheard = useCallback(() => {
 
         const viewport = viewportRef.current
@@ -629,9 +627,43 @@ const Viewport = (props) =>{
 
     },[])
 
+    // Every write of the viewport's scroll position is made here; an axis given as null is left as it is. The record
+    // then takes what the viewport reports, never the position asked for, since a browser may round a position it is
+    // given: the scroll event that reports the write finds the viewport at the record, and so reports nothing of
+    // the user's (hearScroll). The position asked for is kept as the place a hold keeps the viewport at: a write
+    // made under a hold (the re-base at the end of a scroll the hold outlasts) moves the list the hold is keeping,
+    // and the viewport put back to the position asked for lands where this write left it, on any grid
+    const writeScrollPosition = useCallback((left, top) => {
+
+        const viewport = viewportRef.current
+
+        if (!viewport) return
+
+        if ((left !== null) && (top !== null)) {
+            viewport.scrollTo(left, top)
+        } else if (top !== null) {
+            viewport.scrollTop = top
+        } else if (left !== null) {
+            viewport.scrollLeft = left
+        }
+
+        if (top !== null) scrollTopRef.current = viewport.scrollTop
+        if (left !== null) scrollLeftRef.current = viewport.scrollLeft
+
+        const seat = holdSeatRef.current
+
+        if (top !== null) seat.top = top
+        if (left !== null) seat.left = left
+
+    },[])
+
     const resetAxisPosition = useCallback((freshReset = false) => {
 
         if (!viewportRef.current) return // error condition
+
+        // a list emptied to be laid out afresh has no scroll of the user's running over it: what the first answer
+        // finds is no arrival, and a scroll made from here on is heard anew
+        if (freshReset) immediateIsScrollingRef.current = false
 
         const { scrollTop, scrollLeft } = viewportRef.current
 
@@ -641,24 +673,17 @@ const Viewport = (props) =>{
             // intersection observer from seeing the forward trigger as 'before' at the exact boundary.
             const axisOffset = freshReset ? 1 : (axisPositionRef.current.y - scrollTop)
 
-            viewportRef.current.scrollTo(freshReset ? 0 : scrollLeft, AXIS_START_POSITION)
+            writeScrollPosition(freshReset ? 0 : scrollLeft, AXIS_START_POSITION)
             setAxisPosition(0, AXIS_START_POSITION + axisOffset, 'stop scrolling')
 
         } else { // 'horizontal'
 
             const axisOffset = freshReset ? 1 : (axisPositionRef.current.x - scrollLeft)
 
-            viewportRef.current.scrollTo(AXIS_START_POSITION, freshReset ? 0 : scrollTop)
+            writeScrollPosition(AXIS_START_POSITION, freshReset ? 0 : scrollTop)
             setAxisPosition(AXIS_START_POSITION + axisOffset, 0)
 
         }
-
-        // a browser may round a position it is given, so the record is what the viewport reports once it is put
-        // there; where that is what it reported before, the reset moved nothing and no scroll event will report it
-        scrollTopRef.current = viewportRef.current.scrollTop
-        scrollLeftRef.current = viewportRef.current.scrollLeft
-
-        if ((scrollTopRef.current !== scrollTop) || (scrollLeftRef.current !== scrollLeft)) resetReportRef.current = 'scroll'
 
     },[])
 
@@ -748,9 +773,11 @@ const Viewport = (props) =>{
             intersectionsMapRef,
             immediateIsScrollingRef,
             lastScrollEventTimeRef,
+            scrollHeardSinceLiftRef,
             viewportRef,
             immediateStopScrollingRef,
             holdCrossOpenRef,
+            holdSeatRef,
             canTakeEndInputRef,
             endInputListenersRef,
             tellEnd,
@@ -758,6 +785,7 @@ const Viewport = (props) =>{
             followEnd,
             scrollTopRef,
             scrollLeftRef,
+            writeScrollPosition,
             restoreScrollingTimeoutIDRef,
             standardMomentumFadeRef,
             shortMomentumFadeRef,
@@ -890,7 +918,8 @@ const Viewport = (props) =>{
             spacingRef,
             scrollTopRef,
             scrollLeftRef,
-            
+            writeScrollPosition,
+
             viewportRef,
             headblockRef,
             tailblockRef,
@@ -1041,12 +1070,6 @@ const Viewport = (props) =>{
         }
         viewport.addEventListener('rs3restore', handleRs3Restore)
 
-        // Chrome 114, Firefox 109 and Safari 26 send scrollend once a scroll has settled, so scrolling mode ends
-        // there, well inside the momentum fade; a browser without it is served by the fade timer alone. The read
-        // and this branch can go, the listener kept unconditionally, once every supported browser sends it
-        scrollendSupportedRef.current = typeof window !== 'undefined' && 'onscrollend' in window
-        if (scrollendSupportedRef.current) viewport.addEventListener('scrollend', onViewportScrollEnd, { passive: true })
-
         // The end state hears the user's input: a return under way gives way to it, and a pull that starts at
         // the mark of an end that takes input is the scroller's to draw. Native listeners: the cells are portals
         // rendered beside the viewport, and their React events do not pass through it. A touch's start is never
@@ -1066,7 +1089,6 @@ const Viewport = (props) =>{
             intersectionsConnectedRef.current = false
             resizeObserverRef.current.disconnect()
             viewport.removeEventListener('rs3restore', handleRs3Restore)
-            viewport.removeEventListener('scrollend', onViewportScrollEnd)
             viewport.removeEventListener('touchstart', onEndTouchStart)
             viewport.removeEventListener('wheel', endInputListenersRef.current?.onEndWheel)
             viewport.removeEventListener('touchmove', endInputListenersRef.current?.onEndTouchMove)
@@ -1081,12 +1103,12 @@ const Viewport = (props) =>{
     useEffect(()=>{
         if (orientationRef.current == 'vertical') {
 
-            viewportRef.current.scrollTo(scrollLeftRef.current,AXIS_START_POSITION)
+            writeScrollPosition(scrollLeftRef.current, AXIS_START_POSITION)
             setAxisPosition(0,AXIS_START_POSITION - 1, 'setup')
 
         } else { // 'horizontal'
 
-            viewportRef.current.scrollTo(AXIS_START_POSITION,scrollTopRef.current)
+            writeScrollPosition(AXIS_START_POSITION, scrollTopRef.current)
             setAxisPosition(AXIS_START_POSITION - 1,0)
 
         }
@@ -1226,112 +1248,115 @@ const Viewport = (props) =>{
 
     // ======================[ events ]============================
 
-    // the end of scrolling mode: the browser's scrollend or the momentum fade timer, whichever comes first.
-    // A second call is a no-op, and the timer is cleared so that neither end repeats the other
-    const endScrollingMode = useCallback(() => {
-
-        clearTimeout(scrollMomentumTimeoutIDRef.current)
-        scrollMomentumTimeoutIDRef.current = null
-
-        if (!immediateIsScrollingRef.current) return
-
-        // the scroll handler's entry (a continuous-priority update) and a scrollend listener's end (a default one)
-        // render in one batch when the browser sends both in one rendering step, as it does for an instant scroll,
-        // and a mode that enters and ends in one commit changes no state: the tick makes the end effect run anyway
-        setIsScrollingMode(false)
-        setScrollingModeEndTick(tick => tick + 1)
-
-    },[])
-
-    // under the pin (a hold at an end of the data, a position recovery) every scroll event is answered by a
-    // scrollTo, and each of those sends a scrollend of its own: the fade timer ends the mode once the pin is released.
-    // The scroller's own reset as scrolling mode ends sends a scrollend too. Where that reset was made under a scroll
-    // that is still running (onViewportScroll), its scrollend says nothing of the scroll and is stood off, once: taken
-    // as the mode's end it brings the next reset, under the same momentum, and so on for as long as the momentum runs,
-    // each reset moving the content a frame behind the browser's scroll
-    const onViewportScrollEnd = useCallback(() => {
-
-        if (resetEndStoodOffRef.current) {
-            resetEndStoodOffRef.current = false
-            return
-        }
-
-        if (immediateStopScrollingRef.current) return
-
-        endScrollingMode()
-
-    },[])
-
+    // The scroll listener is the one writer of scroll input, and it tells input by place. A viewport found where the
+    // record has it has been moved by nothing but a write of the scroller's own (writeScrollPosition): that is not
+    // input, in any store. One found anywhere else has been scrolled by something the scroller did not do, whatever
+    // else the frame held, and its travel is read from the record. Nothing is armed by a write and nothing is used
+    // up by an event, so nothing can be left over to swallow the next scroll. It is asked at each scroll event, by
+    // the fade's reading and as scrolling mode ends, and it answers whether it heard input
     // TODO reverse scroll direction should cancel immediateStopScrolling
-    const onViewportScroll = (event) => {
+    const hearScroll = () => {
 
-        const { target } = event
+        const viewport = viewportRef.current
 
-        const ownReset = (resetReportRef.current == 'scroll')
+        if (!viewport) return false
 
-        resetReportRef.current = null
+        const isVertical = (orientationRef.current == 'vertical')
 
-        clearTimeout(scrollMomentumTimeoutIDRef.current)
-
-        // under the pin, an event that finds the viewport where the pin keeps it reports no move the browser made:
-        // it follows the pin's own put-back, or the scroller's reset as scrolling mode ends. A hold lasts as long
-        // as its input does (useIntersections: quietWindowLeft), and such an event is not input: its time is not kept
-        const pinnedInPlace = immediateStopScrollingRef.current && ((orientationRef.current == 'vertical')
-            ? (target.scrollTop === scrollTopRef.current)
-            : (target.scrollLeft === scrollLeftRef.current))
+        let heard, pinnedInPlace = false
 
         if (immediateStopScrollingRef.current) {
+
+            // Under a hold a move is told as it is anywhere, by place. A hold lasts as long as its input does
+            // (useIntersections: quietWindowLeft), and an event that finds the list in place along its own axis
+            // does not feed it: its time is not kept
+            const
+                seat = holdSeatRef.current,
+                movedAlong = isVertical ? (viewport.scrollTop !== scrollTopRef.current) : (viewport.scrollLeft !== scrollLeftRef.current),
+                movedAcross = isVertical ? (viewport.scrollLeft !== scrollLeftRef.current) : (viewport.scrollTop !== scrollTopRef.current)
 
             // where the list has room across of its own, the cross axis stays the gesture's and the record follows it
             if (holdCrossOpenRef.current) {
 
-                if (orientationRef.current == 'vertical') {
-                    scrollLeftRef.current = target.scrollLeft
+                if (isVertical) {
+                    scrollLeftRef.current = viewport.scrollLeft
                 } else {
-                    scrollTopRef.current = target.scrollTop
+                    scrollTopRef.current = viewport.scrollTop
                 }
 
             }
 
-            // An axis is put back only where the viewport is off the record. A browser may keep the scroll position
-            // on a coarser grid than it reports it on (Safari with the page zoomed out), and it puts a written
-            // position on the grid place at or under it: writing the place the viewport already reports would move
-            // the list off the seat its hold gave it (useIntersections: seatAtEnd), by up to a pixel
-            if (target.scrollTop !== scrollTopRef.current) target.scrollTop = scrollTopRef.current
-            if (target.scrollLeft !== scrollLeftRef.current) target.scrollLeft = scrollLeftRef.current
+            // An axis is put back only where the viewport is off the record, and it is put back to the hold's seat,
+            // not to the record. A browser may keep the scroll position on a coarser grid than it reports it on
+            // (Safari with the page zoomed out), and it puts a written position on the grid place at or under it:
+            // writing the place the viewport already reports would move the list off the seat its hold gave it
+            // (useIntersections: seatAtEnd), by up to a pixel, and writing the place the record took from the last
+            // put-back would take the list down the grid by a step at each one
+            writeScrollPosition(
+                (viewport.scrollLeft !== scrollLeftRef.current) ? seat.left : null,
+                (viewport.scrollTop !== scrollTopRef.current) ? seat.top : null)
+
+            pinnedInPlace = !movedAlong
+            heard = movedAlong || movedAcross
 
         } else {
 
-            const
-                unheard = isScrollUnheard(),
-                before = (orientationRef.current == 'vertical') ? scrollTopRef.current : scrollLeftRef.current
+            heard = isScrollUnheard()
 
-            scrollTopRef.current = target.scrollTop
-            scrollLeftRef.current = target.scrollLeft
+            if (heard) {
 
-            // the first scroll event after the scroller's own reset reports that reset. Where it reports nothing
-            // more, the viewport is where the scroller put it and has not moved over the content: no gesture is read
-            // from it, or a list held past an end would ask its host again for a reset
-            const resetAlone = ownReset && !unheard
+                const before = isVertical ? scrollTopRef.current : scrollLeftRef.current
 
-            if (!resetAlone) onEndScroll(before)
+                scrollTopRef.current = viewport.scrollTop
+                scrollLeftRef.current = viewport.scrollLeft
 
-            // an event that reports the reset and a move of the browser's with it was made under a scroll that is
-            // still running: the scrollend that follows it in this rendering step is the reset's (onViewportScrollEnd)
-            resetEndStoodOffRef.current = ownReset && unheard
+                onEndScroll(before)
+
+            }
 
         }
 
-        // scroll end arrives only after the momentum tail and its fade (seconds on a long fling), so
-        // a cradle stranded mid-fling would sit blank until then; check once a frame while scrolling
+        if (!heard) return false
+
+        if (!pinnedInPlace) lastScrollEventTimeRef.current = performance.now()
+        scrollHeardSinceLiftRef.current = true
+        immediateIsScrollingRef.current = true
+        if (!isScrollingMode) setIsScrollingMode(true)
+
+        clearTimeout(scrollMomentumTimeoutIDRef.current)
+        scrollMomentumTimeoutIDRef.current = setTimeout(readScrollFade, standardMomentumFadeRef.current)
+
+        return true
+
+    }
+
+    // The fade's timer, armed at each scroll input, schedules this reading and carries no decision. A viewport that
+    // has been scrolled since it was last heard is input heard late, and nothing ends. One that is where the record
+    // has it has stood for the whole fade: the scroll the user made is over, and scrolling mode ends. An end and the
+    // entry before it change no state where they are rendered in one batch, and the tick makes the end effect run
+    // anyway
+    const readScrollFade = () => {
+
+        scrollMomentumTimeoutIDRef.current = null
+
+        if (hearScroll()) return
+
+        setIsScrollingMode(false)
+        setScrollingModeEndTick(tick => tick + 1)
+
+    }
+
+    const onViewportScroll = () => {
+
+        hearScroll()
+
+        // a scroll's end arrives only after the momentum tail and its fade (seconds on a long fling), so a cradle
+        // stranded mid-fling would sit blank until then: checked once a frame, for every scroll event, the
+        // scroller's own included
         if (!reconcileFrameIDRef.current) {
             reconcileFrameIDRef.current = requestAnimationFrame(()=>{
 
                 reconcileFrameIDRef.current = null
-
-                // the reset's scrollend comes before the frame its scroll event is drawn in, or not at all: a
-                // scrollend heard from here on is a scroll's own
-                resetEndStoodOffRef.current = false
 
                 if (viewportRef.current && intersectionsConnectedRef.current &&
                     reconcileUnreportedCrossings(viewportRef.current.getBoundingClientRect())) {
@@ -1343,14 +1368,6 @@ const Viewport = (props) =>{
             })
         }
 
-        if (!pinnedInPlace) lastScrollEventTimeRef.current = performance.now()
-        if (!isScrollingMode) {
-            immediateIsScrollingRef.current = true
-            setIsScrollingMode(true)
-        }
-        scrollMomentumTimeoutIDRef.current = setTimeout(()=>{
-            endScrollingMode()
-        },standardMomentumFadeRef.current)
     }
 
     // =========================[ reconfiguration effects ]=====================
@@ -1622,8 +1639,8 @@ const Viewport = (props) =>{
 
         if (scrollerStateRef.current == 'setup') {
 
-            // a scroll the setup made is not the user's: the mode it began ends here with nothing to read, and the
-            // flag it raised is lowered, or the first scroll after the mount would be read as input still arriving
+            // a scroll made before the first rows are laid out ends here with nothing to read: its flag is lowered,
+            // or the first answer would be read as an arrival
             if (!isScrollingMode) immediateIsScrollingRef.current = false
 
             return
@@ -1632,10 +1649,20 @@ const Viewport = (props) =>{
 
         if (!isScrollingMode) {
 
-            // read before the reset takes the viewport's position for the record
-            const scrollUnheard = isScrollUnheard()
+            // The fade's reading found the viewport at rest, and this commit acts on it. A scroll made or heard
+            // between the two is still running: nothing here is done to a list that may still be moving, the mode
+            // is that scroll's again, and its own fade ends it
+            hearScroll()
+
+            if (scrollMomentumTimeoutIDRef.current !== null) {
+
+                setIsScrollingMode(true)
+                return
+
+            }
+
             resetAxisPosition()
-            onEndScrollingModeEnd(scrollUnheard)
+            onEndScrollingModeEnd()
             // reset scrolling control
             immediateIsScrollingRef.current = false
 

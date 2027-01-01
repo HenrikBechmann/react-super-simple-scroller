@@ -40,7 +40,8 @@ const useCalls = ({
     spacingRef,
     scrollTopRef,
     scrollLeftRef,
-    
+    writeScrollPosition,
+
     viewportRef,
     headblockRef,
     tailblockRef,
@@ -869,7 +870,7 @@ const useCalls = ({
 
             try {
 
-                viewportRef.current.scrollTo(scrollLeftRef.current, scrollTopRef.current)
+                writeScrollPosition(scrollLeftRef.current, scrollTopRef.current)
 
                 // what had scrolled inside each cell first, then the host's event, whose listener finds it back
                 const
